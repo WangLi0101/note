@@ -2,7 +2,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ClipboardEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -16,11 +15,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   CircleDashed,
-  GripVertical,
+  FileText,
+  Flag,
   MoreHorizontal,
   NotebookPen,
   PartyPopper,
+  Pencil,
+  PlayCircle,
   Plus,
   Sparkles,
   Trash2,
@@ -29,20 +32,26 @@ import { AutoResizeTextarea } from "../../components/AutoResizeTextarea";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DateAndReminderPopover } from "../../components/DateAndReminderPopover";
 import { FloatingPopover } from "../../components/FloatingPopover";
+import { PriorityPopover } from "../../components/PriorityPopover";
+import { StatusPopover } from "../../components/StatusPopover";
 import { formatDueDateLabel, formatReminderShort, getLocalToday } from "../../lib/date";
 import { events, isTauriRuntime } from "../../lib/ipc/client";
-import type { NewTaskInput, Task } from "../../types/note";
+import { getPriorityMeta, TASK_PRIORITY_OPTIONS } from "../../lib/priority";
+import { getStatusMeta, resolveTaskStatus, TASK_STATUS_OPTIONS } from "../../lib/status";
+import type { Task, TaskPriority, TaskStatus } from "../../types/note";
 
 interface ChecklistEditorProps {
   name: string;
   tasks: Task[];
   isDraft: boolean;
-  defaultDueDate: string | null;
   highlightTaskId: string | null;
   onNameChange: (name: string) => void;
   onNameBlur: () => void;
-  onAddTasks: (tasks: NewTaskInput[], insertAfterTaskId?: string | null) => Promise<void>;
+  onOpenAddTask: () => void;
+  onOpenEditTask: (task: Task) => void;
   onUpdateTaskTitle: (task: Task, newTitle: string) => Promise<void>;
+  onUpdateTaskPriority: (task: Task, priority: TaskPriority) => Promise<void>;
+  onUpdateTaskStatus: (task: Task, status: TaskStatus) => Promise<void>;
   onToggleTask: (task: Task) => Promise<void>;
   onUpdateSchedule: (
     task: Task,
@@ -56,30 +65,28 @@ export function ChecklistEditor({
   name,
   tasks,
   isDraft,
-  defaultDueDate,
   highlightTaskId,
   onNameChange,
   onNameBlur,
-  onAddTasks,
+  onOpenAddTask,
+  onOpenEditTask,
   onUpdateTaskTitle,
+  onUpdateTaskPriority,
+  onUpdateTaskStatus,
   onToggleTask,
   onUpdateSchedule,
   onReorderIncomplete,
   onDeleteTask,
 }: ChecklistEditorProps) {
   const [today, setToday] = useState<string>(() => getLocalToday());
-  const [newTaskText, setNewTaskText] = useState("");
-  const [newTaskDue, setNewTaskDue] = useState<string | null>(
-    () => defaultDueDate ?? getLocalToday(),
-  );
-  const [newTaskRemindAt, setNewTaskRemindAt] = useState<number | null>(null);
-  const [showNewTaskSchedule, setShowNewTaskSchedule] = useState(false);
-
   const [editingDrafts, setEditingDrafts] = useState<Record<string, string>>({});
   const [incompleteExpanded, setIncompleteExpanded] = useState(true);
   const [completedExpanded, setCompletedExpanded] = useState(false);
+  const [expandedRemarkIds, setExpandedRemarkIds] = useState<Record<string, boolean>>({});
   const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
   const [openScheduleTaskId, setOpenScheduleTaskId] = useState<string | null>(null);
+  const [openPriorityTaskId, setOpenPriorityTaskId] = useState<string | null>(null);
+  const [openStatusTaskId, setOpenStatusTaskId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
 
   const [dragState, setDragState] = useState<{
@@ -88,17 +95,12 @@ export function ChecklistEditor({
     targetSlot: number;
     deltaY: number;
   } | null>(null);
-  const [insertAfterId, setInsertAfterId] = useState<string | null>(null);
-  const [inlineInsertText, setInlineInsertText] = useState("");
 
   const isComposingRef = useRef(false);
-  const newTaskInputRef = useRef<HTMLTextAreaElement>(null);
-  const inlineInsertInputRef = useRef<HTMLTextAreaElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
   const taskRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const titleDebounceTimersRef = useRef<Record<string, number>>({});
   const dragCleanupRef = useRef<(() => void) | null>(null);
-  const todayRef = useRef(today);
-  todayRef.current = today;
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -106,9 +108,7 @@ export function ChecklistEditor({
     let unlisten: (() => void) | null = null;
     events.onDateChanged((nextToday) => {
       if (!active) return;
-      const prevToday = todayRef.current;
       setToday(nextToday);
-      setNewTaskDue((prevDue) => (prevDue === prevToday ? nextToday : prevDue));
     }).then((u) => {
       if (active) {
         unlisten = u;
@@ -123,31 +123,34 @@ export function ChecklistEditor({
   }, []);
 
   const incompleteTasks = tasks
-    .filter((t) => t.completedAt === null)
+    .filter((t) => resolveTaskStatus(t.status, t.completedAt) !== "completed")
     .sort((a, b) => a.position - b.position);
+  const inProgressCount = incompleteTasks.filter(
+    (t) => resolveTaskStatus(t.status, t.completedAt) === "in_progress",
+  ).length;
   const completedTasks = tasks
-    .filter((t) => t.completedAt !== null)
+    .filter((t) => resolveTaskStatus(t.status, t.completedAt) === "completed")
     .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
 
-  // Focus first task input on new draft (PRD 4.1.1 & UI Spec 5.4A)
   useEffect(() => {
     if (isDraft) {
-      window.setTimeout(() => newTaskInputRef.current?.focus(), 40);
+      window.setTimeout(() => addButtonRef.current?.focus(), 40);
     }
   }, [isDraft]);
 
-  // Highlight & scroll to located task (if inside completed group, expand it)
+  // Highlight & scroll to located task (if inside a collapsed group, expand it)
   useEffect(() => {
     if (!highlightTaskId) return;
-    const isCompletedTarget = completedTasks.some((t) => t.id === highlightTaskId);
-    if (isCompletedTarget) {
+    if (completedTasks.some((t) => t.id === highlightTaskId)) {
       setCompletedExpanded(true);
+    } else if (incompleteTasks.some((t) => t.id === highlightTaskId)) {
+      setIncompleteExpanded(true);
     }
     window.setTimeout(() => {
       const el = taskRowRefs.current[highlightTaskId];
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
     }, 60);
-  }, [highlightTaskId, completedTasks]);
+  }, [highlightTaskId, completedTasks, incompleteTasks]);
 
   useEffect(() => {
     const closeMenus = () => setOpenMenuTaskId(null);
@@ -162,110 +165,6 @@ export function ChecklistEditor({
       dragCleanupRef.current?.();
     };
   }, []);
-
-  // Commit top new-task input
-  const commitNewTask = async (keepFocus: boolean) => {
-    const trimmed = newTaskText.trim();
-    if (!trimmed) return;
-    const due = newTaskDue;
-    const remind = newTaskRemindAt;
-    const nextDefaultDue = getLocalToday();
-    setNewTaskText("");
-    setNewTaskDue(nextDefaultDue);
-    setNewTaskRemindAt(null);
-    try {
-      await onAddTasks([
-        {
-          title: trimmed,
-          dueDate: due,
-          ...(remind !== null ? { remindAt: remind } : {}),
-        },
-      ]);
-      if (keepFocus) {
-        window.setTimeout(() => newTaskInputRef.current?.focus(), 10);
-      }
-      setIncompleteExpanded(true);
-    } catch {
-      // Restore draft text on failure so user never loses input
-      setNewTaskText(trimmed);
-      setNewTaskDue(due);
-      setNewTaskRemindAt(remind);
-    }
-  };
-
-  const handleNewTaskKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !isComposingRef.current && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      void commitNewTask(true);
-    }
-  };
-
-  // Multi-line paste in empty row splits into multiple tasks in order (PRD 4.1.1)
-  const handleNewTaskPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (newTaskText.trim().length > 0) return;
-    const raw = e.clipboardData.getData("text/plain");
-    if (!raw || (!raw.includes("\n") && !raw.includes("\r"))) return;
-
-    const lines = raw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    if (lines.length <= 1) return;
-
-    e.preventDefault();
-    const due = newTaskDue;
-    setNewTaskDue(getLocalToday());
-    setNewTaskRemindAt(null);
-    void onAddTasks(
-      lines.map((title) => ({
-        title,
-        dueDate: due,
-      })),
-    ).then(() => {
-      setIncompleteExpanded(true);
-      window.setTimeout(() => newTaskInputRef.current?.focus(), 20);
-    });
-  };
-
-  // Commit inline row inserted after an existing task
-  const commitInlineInsert = async (keepAdding: boolean) => {
-    const afterId = insertAfterId;
-    const trimmed = inlineInsertText.trim();
-    if (!trimmed) {
-      if (!keepAdding) setInsertAfterId(null);
-      return;
-    }
-    setInlineInsertText("");
-    const newId = crypto.randomUUID ? crypto.randomUUID() : `t-${Date.now()}`;
-    await onAddTasks([{ id: newId, title: trimmed, dueDate: getLocalToday() }], afterId);
-    if (keepAdding) {
-      setInsertAfterId(newId);
-      window.setTimeout(() => inlineInsertInputRef.current?.focus(), 20);
-    } else {
-      setInsertAfterId(null);
-    }
-  };
-
-  const handleInlineInsertPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (inlineInsertText.trim().length > 0) return;
-    const raw = e.clipboardData.getData("text/plain");
-    if (!raw || (!raw.includes("\n") && !raw.includes("\r"))) return;
-    const lines = raw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    if (lines.length <= 1) return;
-
-    e.preventDefault();
-    const afterId = insertAfterId;
-    setInsertAfterId(null);
-    setInlineInsertText("");
-    const defaultDue = getLocalToday();
-    void onAddTasks(
-      lines.map((title) => ({ title, dueDate: defaultDue })),
-      afterId,
-    );
-  };
 
   // Existing task editing (debounced + blur commit; empty restores original text per PRD 4.1.1)
   const handleTaskTitleInput = (task: Task, value: string) => {
@@ -310,9 +209,7 @@ export function ChecklistEditor({
     if (e.key === "Enter" && !isComposingRef.current && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleTaskTitleBlur(task);
-      setInsertAfterId(task.id);
-      setInlineInsertText("");
-      window.setTimeout(() => inlineInsertInputRef.current?.focus(), 20);
+      e.currentTarget.blur();
     }
   };
 
@@ -406,8 +303,72 @@ export function ChecklistEditor({
     dragCleanupRef.current = cleanup;
   };
 
+  const toggleRemarkExpanded = (taskId: string) => {
+    setExpandedRemarkIds((prev) => ({
+      ...prev,
+      [taskId]: !prev[taskId],
+    }));
+  };
+
+  const renderRemarkToggle = (task: Task, isRemarkExpanded: boolean, isCompleted: boolean) => (
+    <button
+      type="button"
+      aria-expanded={isRemarkExpanded}
+      aria-label={isRemarkExpanded ? `收起备注：${task.title}` : `展开备注：${task.title}`}
+      title={isRemarkExpanded ? "收起备注" : "展开查看备注"}
+      onClick={(e) => {
+        e.stopPropagation();
+        toggleRemarkExpanded(task.id);
+      }}
+      className={`inline-flex h-[23px] items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium leading-none transition ${
+        isRemarkExpanded
+          ? "border-[var(--accent-primary)]/40 bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+          : isCompleted
+            ? "border-[var(--note-card-border)] bg-[var(--note-surface)]/80 text-[var(--note-text-muted)] hover:bg-[var(--note-surface)] hover:text-[var(--note-text-secondary)]"
+            : "border-[var(--note-card-border)] bg-[var(--note-surface)] text-[var(--note-text-secondary)] hover:border-[var(--note-text-muted)]/30 hover:bg-[var(--note-btn-hover)] hover:text-[var(--note-text)]"
+      }`}
+    >
+      <FileText className="h-3 w-3 shrink-0 opacity-85" />
+      <span>备注</span>
+      <ChevronDown
+        className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+          isRemarkExpanded ? "rotate-180" : ""
+        }`}
+      />
+    </button>
+  );
+
+  const renderExpandedRemark = (task: Task, isCompleted: boolean) => (
+    <div className={isCompleted ? "col-start-2 col-span-2 mt-2" : "col-start-3 col-span-2 mt-2"}>
+      <button
+        type="button"
+        aria-label={`编辑详情备注：${task.title}`}
+        title="点击在独立窗口中编辑详情"
+        onClick={() => onOpenEditTask(task)}
+        className={`w-full rounded-[10px] border border-[var(--note-card-border)] bg-[var(--note-surface)]/90 px-3 py-2.5 text-left transition hover:border-[var(--note-text-muted)]/30 hover:bg-[var(--note-surface)] ${
+          isCompleted ? "opacity-90 hover:opacity-100" : ""
+        }`}
+      >
+        <span
+          className={`block w-full text-[14.5px] leading-[22px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+            isCompleted ? "text-[var(--note-text-secondary)]" : "text-[var(--note-text)]"
+          }`}
+        >
+          {task.remark}
+        </span>
+      </button>
+    </div>
+  );
+
   const renderTaskRow = (task: Task, index: number, isCompleted: boolean) => {
+    const taskStatus = resolveTaskStatus(task.status, task.completedAt);
+    const isInProgress = !isCompleted && taskStatus === "in_progress";
+    const statusMeta = getStatusMeta(taskStatus);
     const value = editingDrafts[task.id] ?? task.title;
+    const hasRemark = (task.remark ?? "").trim().length > 0;
+    const isRemarkExpanded = hasRemark && Boolean(expandedRemarkIds[task.id]);
+    const priorityMeta = getPriorityMeta(task.priority);
+    const hasPriority = Boolean(task.priority && task.priority !== "none");
     const isOverdue = !isCompleted && task.dueDate !== null && task.dueDate < today;
     const isHighlighted = highlightTaskId === task.id;
     const isDragging = !isCompleted && dragState?.taskId === task.id;
@@ -425,13 +386,14 @@ export function ChecklistEditor({
       dragState.targetSlot !== dragState.fromIndex + 1;
 
     if (isCompleted) {
+      const hasCompletedMeta = hasPriority || Boolean(task.dueDate) || hasRemark;
       return (
         <div
           key={task.id}
           ref={(el) => {
             taskRowRefs.current[task.id] = el;
           }}
-          className={`group relative flex items-start gap-2.5 px-3.5 py-2.5 transition hover:bg-[var(--note-surface)] ${
+          className={`group relative grid grid-cols-[20px_minmax(0,1fr)_auto] items-start gap-x-2.5 px-3.5 py-2.5 transition hover:bg-[var(--note-surface)] ${
             isHighlighted ? "task-highlight-pulse" : ""
           }`}
         >
@@ -443,7 +405,7 @@ export function ChecklistEditor({
             aria-label={`取消完成：${task.title}`}
             title="点击恢复为未完成"
             onClick={() => void onToggleTask(task)}
-            className="mt-[2px] flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)] hover:text-[var(--accent-on-primary)]"
+            className="mt-[1px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)] hover:text-[var(--accent-on-primary)]"
           >
             <Check className="h-3 w-3" strokeWidth={2.8} />
           </button>
@@ -462,32 +424,234 @@ export function ChecklistEditor({
             onBlur={() => handleTaskTitleBlur(task)}
             onKeyDown={(e) => handleTaskKeyDown(e, task)}
             aria-label={`编辑任务：${task.title}`}
-            className="inline-input min-w-0 flex-1 bg-transparent text-[15px] leading-[22px] text-[var(--note-text-muted)] line-through"
+            className="inline-input min-w-0 w-full bg-transparent text-[15px] leading-[22px] text-[var(--note-text-muted)] line-through"
           />
 
-          {/* Show due date only if previously set */}
-          {task.dueDate && (
-            <span className="mt-[1px] shrink-0 rounded-full bg-[var(--note-surface)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--note-text-muted)] tabular-nums">
-              {formatDueDateLabel(task.dueDate, today)}
-            </span>
+          <div className="flex shrink-0 items-center gap-0.5 pt-[1px]">
+            {/* Edit details in popup window */}
+            <button
+              type="button"
+              aria-label={`编辑详情：${task.title}`}
+              title="编辑详情"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenEditTask(task);
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-0 transition hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-100 focus:opacity-100"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Quick resume to In Progress */}
+            <button
+              type="button"
+              aria-label={`设为进行中：${task.title}`}
+              title="转为进行中"
+              onClick={(e) => {
+                e.stopPropagation();
+                void onUpdateTaskStatus(task, "in_progress");
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-0 transition hover:bg-[#CCFBF1]/80 hover:text-[#0F766E] dark:hover:bg-[#2DD4BF]/18 dark:hover:text-[#5EEAD4] group-hover:opacity-100 focus:opacity-100"
+            >
+              <PlayCircle className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Clean Delete button on hover for completed items */}
+            <button
+              type="button"
+              aria-label={`删除此项：${task.title}`}
+              title="删除此项"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeleteTarget(task);
+              }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-0 transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)] group-hover:opacity-100 focus:opacity-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {hasCompletedMeta && (
+            <div className="col-start-2 col-span-2 mt-1.5 flex flex-wrap items-center gap-1.5">
+              {hasPriority && (
+                <span className="inline-flex h-[23px] items-center gap-1 rounded-full border border-[var(--note-card-border)] bg-[var(--note-surface)]/80 px-2.5 text-[11.5px] font-medium leading-none text-[var(--note-text-muted)] opacity-85">
+                  <Flag className={`h-2.5 w-2.5 fill-current ${priorityMeta.colorClass}`} />
+                  <span>{priorityMeta.shortLabel}</span>
+                </span>
+              )}
+              {task.dueDate && (
+                <span className="inline-flex h-[23px] items-center rounded-full border border-[var(--note-card-border)] bg-[var(--note-surface)]/80 px-2.5 text-[11.5px] font-medium leading-none text-[var(--note-text-muted)] tabular-nums">
+                  {formatDueDateLabel(task.dueDate, today)}
+                </span>
+              )}
+              {hasRemark && renderRemarkToggle(task, isRemarkExpanded, true)}
+            </div>
           )}
 
-          {/* Clean Delete button on hover for completed items */}
-          <button
-            type="button"
-            aria-label={`删除此项：${task.title}`}
-            title="删除此项"
-            onClick={(e) => {
-              e.stopPropagation();
-              setDeleteTarget(task);
-            }}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-0 transition hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)] group-hover:opacity-100 focus:opacity-100"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {isRemarkExpanded && renderExpandedRemark(task, true)}
         </div>
       );
     }
+
+    const hasReminder = task.remindAt !== null;
+    const isPendingReminder = hasReminder && task.notifiedAt === null;
+    const isNotifiedReminder = hasReminder && task.notifiedAt !== null;
+    const dueLabel = task.dueDate ? formatDueDateLabel(task.dueDate, today) : "";
+    const remindLabel = task.remindAt ? formatReminderShort(task.remindAt) : "";
+
+    let pillText = "";
+    if (isPendingReminder) {
+      pillText = remindLabel.replace(/^今天\s*/, "今天 ");
+    } else if (dueLabel) {
+      pillText = isNotifiedReminder ? `${dueLabel} · 已提醒` : dueLabel;
+    } else if (isNotifiedReminder) {
+      pillText = "已提醒";
+    }
+
+    const hasSchedulePill = Boolean(pillText);
+    const hasMetaRow = isInProgress || hasPriority || hasSchedulePill || hasRemark;
+    const hasQuickPopoverOpen =
+      openStatusTaskId === task.id ||
+      openPriorityTaskId === task.id ||
+      openScheduleTaskId === task.id;
+    const popoverAlign = hasMetaRow ? "left" : "right";
+
+    const statusControl = (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        {isInProgress ? (
+          <>
+            <button
+              type="button"
+              aria-label={`切换状态：${task.title}`}
+              title="进行中（点击切换状态）"
+              onClick={() => {
+                setOpenMenuTaskId(null);
+                setOpenScheduleTaskId(null);
+                setOpenPriorityTaskId(null);
+                setOpenStatusTaskId(openStatusTaskId === task.id ? null : task.id);
+              }}
+              className={`inline-flex h-[23px] items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold leading-none transition ${statusMeta.pillClass}`}
+            >
+              <PlayCircle className="h-3 w-3 shrink-0" />
+              <span>进行中</span>
+            </button>
+            {openStatusTaskId === task.id && (
+              <StatusPopover
+                value={taskStatus}
+                align={popoverAlign}
+                onSelect={async (nextStatus) => {
+                  await onUpdateTaskStatus(task, nextStatus);
+                }}
+                onClose={() => setOpenStatusTaskId(null)}
+              />
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            aria-label={`设为进行中：${task.title}`}
+            title="开始进行中"
+            onClick={() => void onUpdateTaskStatus(task, "in_progress")}
+            className="flex h-[23px] w-[23px] items-center justify-center rounded-full text-[var(--note-text-muted)] opacity-0 transition hover:bg-[#CCFBF1]/80 hover:text-[#0F766E] dark:hover:bg-[#2DD4BF]/18 dark:hover:text-[#5EEAD4] group-hover:opacity-80 hover:!opacity-100 focus:opacity-100"
+          >
+            <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+          </button>
+        )}
+      </div>
+    );
+
+    const priorityControl = (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          aria-label={`设置优先级：${task.title}`}
+          title={hasPriority ? `${priorityMeta.label}（点击修改）` : "设置优先级"}
+          onClick={() => {
+            setOpenMenuTaskId(null);
+            setOpenScheduleTaskId(null);
+            setOpenStatusTaskId(null);
+            setOpenPriorityTaskId(openPriorityTaskId === task.id ? null : task.id);
+          }}
+          className={`inline-flex items-center justify-center transition ${
+            hasPriority
+              ? `${priorityMeta.pillClass} h-[23px] gap-1 rounded-full px-2.5 text-[11.5px] font-semibold leading-none`
+              : `h-[23px] w-[23px] rounded-full text-[var(--note-text-muted)] hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] ${
+                  openPriorityTaskId === task.id
+                    ? "bg-[var(--note-surface)] text-[var(--note-text)] opacity-100"
+                    : "opacity-0 group-hover:opacity-80 hover:!opacity-100 focus:opacity-100"
+                }`
+          }`}
+        >
+          <Flag className={`${hasPriority ? "h-2.5 w-2.5 fill-current" : "h-3.5 w-3.5"} shrink-0`} />
+          {hasPriority && <span>{priorityMeta.shortLabel}</span>}
+        </button>
+        {openPriorityTaskId === task.id && (
+          <PriorityPopover
+            value={task.priority ?? "none"}
+            align={popoverAlign}
+            onSelect={async (p) => {
+              await onUpdateTaskPriority(task, p);
+            }}
+            onClose={() => setOpenPriorityTaskId(null)}
+          />
+        )}
+      </div>
+    );
+
+    const scheduleControl = (
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          aria-label={`设置日期与提醒：${task.title}`}
+          title={
+            isPendingReminder
+              ? `提醒已开启：${remindLabel}（点击修改）`
+              : task.dueDate
+                ? `截止：${task.dueDate}（点击设置日期或提醒）`
+                : "设置日期与提醒"
+          }
+          onClick={() => {
+            setOpenMenuTaskId(null);
+            setOpenPriorityTaskId(null);
+            setOpenStatusTaskId(null);
+            setOpenScheduleTaskId(openScheduleTaskId === task.id ? null : task.id);
+          }}
+          className={`inline-flex items-center justify-center transition tabular-nums ${
+            isPendingReminder
+              ? "h-[23px] gap-1 rounded-full bg-[#EA580C] px-2.5 text-[11.5px] font-semibold leading-none text-white shadow-xs hover:bg-[#C2410C] dark:bg-[#F59E0B] dark:text-[#18191F] dark:hover:bg-[#FBBF24]"
+              : isOverdue
+                ? "h-[23px] gap-1 rounded-full bg-[var(--danger-bg)] px-2.5 text-[11.5px] font-medium leading-none text-[var(--danger-text)]"
+                : hasSchedulePill
+                  ? "h-[23px] gap-1 rounded-full border border-[var(--note-card-border)] bg-[var(--note-surface)] px-2.5 text-[11.5px] font-medium leading-none text-[var(--note-text-secondary)] hover:bg-[var(--note-btn-hover)] hover:text-[var(--note-text)]"
+                  : `h-[23px] w-[23px] rounded-full text-[var(--note-text-muted)] hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] ${
+                      openScheduleTaskId === task.id
+                        ? "bg-[var(--note-surface)] text-[var(--note-text)] opacity-100"
+                        : "opacity-0 group-hover:opacity-80 hover:!opacity-100 focus:opacity-100"
+                    }`
+          }`}
+        >
+          {isPendingReminder ? (
+            <BellRing className="h-3 w-3 shrink-0 fill-current" />
+          ) : isNotifiedReminder ? (
+            <Bell className="h-3 w-3 shrink-0" />
+          ) : (
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+          )}
+          {hasSchedulePill && <span>{pillText}</span>}
+        </button>
+        {openScheduleTaskId === task.id && (
+          <DateAndReminderPopover
+            dueDate={task.dueDate}
+            remindAt={task.remindAt}
+            allowReminder
+            onSave={async (schedule) => {
+              await onUpdateSchedule(task, schedule);
+            }}
+            onClose={() => setOpenScheduleTaskId(null)}
+          />
+        )}
+      </div>
+    );
 
     return (
       <div key={task.id} className="relative">
@@ -507,7 +671,7 @@ export function ChecklistEditor({
                 }
               : { boxShadow: "var(--note-card-shadow)" }
           }
-          className={`group relative flex items-start gap-2 rounded-[12px] border border-[var(--note-card-border)] bg-[var(--note-card-bg)] px-2.5 py-2 focus-within:border-[var(--accent-primary)]/45 focus-within:bg-[var(--note-card-hover)] ${
+          className={`group relative grid grid-cols-[16px_20px_minmax(0,1fr)_auto] items-start gap-x-2 rounded-[12px] border border-[var(--note-card-border)] bg-[var(--note-card-bg)] px-2.5 py-2.5 focus-within:border-[var(--accent-primary)]/45 focus-within:bg-[var(--note-card-hover)] ${
             isDragging
               ? "ring-2 ring-[var(--accent-primary)]/50 bg-[var(--note-card-hover)]"
               : "transition duration-150 hover:-translate-y-[0.5px] hover:bg-[var(--note-card-hover)] hover:shadow-[var(--note-card-shadow-hover)]"
@@ -520,9 +684,21 @@ export function ChecklistEditor({
             aria-label={`拖动排序：${task.title}`}
             title="按住上下拖动排序"
             onPointerDown={(e) => handleDragPointerDown(e, task.id, index)}
-            className="-ml-1 mt-[1px] flex h-5 w-4 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded text-[var(--note-text-muted)] opacity-35 transition hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-90 active:cursor-grabbing"
+            className="ml-0.5 mt-[1.5px] flex h-5 w-4 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded text-[var(--note-text-muted)] opacity-40 transition hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-90 active:cursor-grabbing"
           >
-            <GripVertical className="h-3.5 w-3.5" />
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className="h-4 w-4"
+              fill="currentColor"
+            >
+              <circle cx="5.5" cy="4" r="1.2" />
+              <circle cx="10.5" cy="4" r="1.2" />
+              <circle cx="5.5" cy="8" r="1.2" />
+              <circle cx="10.5" cy="8" r="1.2" />
+              <circle cx="5.5" cy="12" r="1.2" />
+              <circle cx="10.5" cy="12" r="1.2" />
+            </svg>
           </span>
 
           {/* Sleek Circular Checkbox */}
@@ -531,11 +707,22 @@ export function ChecklistEditor({
             role="checkbox"
             aria-checked={false}
             aria-label={`完成：${task.title}`}
+            title="点击标记为已完成"
             onClick={() => void onToggleTask(task)}
-            className="mt-[2px] flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-[var(--note-text-muted)]/60 bg-white/85 transition hover:border-[var(--note-tone-accent)] dark:border-white/30 dark:bg-black/25"
-          />
+            className={`mt-[1.5px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 leading-none transition ${
+              isInProgress
+                ? "border-[#0D9488] bg-[#F0FDFA]/90 hover:border-[#0F766E] dark:border-[#2DD4BF] dark:bg-[#2DD4BF]/16"
+                : hasPriority
+                  ? priorityMeta.checkboxClass
+                  : "border-[var(--note-text-muted)]/60 bg-white/85 hover:border-[var(--note-tone-accent)] dark:border-white/30 dark:bg-black/25"
+            }`}
+          >
+            {isInProgress && (
+              <span className="block h-2 w-2 rounded-full bg-[#0D9488] dark:bg-[#2DD4BF]" />
+            )}
+          </button>
 
-          {/* Auto-Wrapping Task Title */}
+          {/* Auto-Wrapping Task Title (direct child of taskRowRefs card div) */}
           <AutoResizeTextarea
             value={value}
             onCompositionStart={() => {
@@ -549,190 +736,213 @@ export function ChecklistEditor({
             onBlur={() => handleTaskTitleBlur(task)}
             onKeyDown={(e) => handleTaskKeyDown(e, task)}
             aria-label={`编辑任务：${task.title}`}
-            className="inline-input min-w-0 flex-1 bg-transparent text-[15px] leading-[22px] text-[var(--note-text)]"
+            className="inline-input min-w-0 w-full bg-transparent text-[15.5px] leading-[23px] font-medium text-[var(--note-text)]"
           />
 
-          {/* Unified Date & Reminder Pill (aligned to first line) */}
-          <div className="relative shrink-0 pt-[1px]">
-            {(() => {
-              const hasReminder = task.remindAt !== null;
-              const isPendingReminder = hasReminder && task.notifiedAt === null;
-              const isNotifiedReminder = hasReminder && task.notifiedAt !== null;
-              const dueLabel = task.dueDate ? formatDueDateLabel(task.dueDate, today) : "";
-              const remindLabel = task.remindAt ? formatReminderShort(task.remindAt) : "";
-
-              let pillText = "";
-              if (isPendingReminder) {
-                pillText = remindLabel.replace(/^今天\s*/, "今天 ");
-              } else if (dueLabel) {
-                pillText = isNotifiedReminder ? `${dueLabel} · 已提醒` : dueLabel;
-              } else if (isNotifiedReminder) {
-                pillText = "已提醒";
-              }
-
-              return (
-                <button
-                  type="button"
-                  aria-label={`设置日期与提醒：${task.title}`}
-                  title={
-                    isPendingReminder
-                      ? `提醒已开启：${remindLabel}（点击修改）`
-                      : task.dueDate
-                        ? `截止：${task.dueDate}（点击设置日期或提醒）`
-                        : "设置日期与提醒"
-                  }
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpenMenuTaskId(null);
-                    setOpenScheduleTaskId(openScheduleTaskId === task.id ? null : task.id);
-                  }}
-                  className={`flex items-center gap-1 rounded-full transition tabular-nums ${
-                    isPendingReminder
-                      ? "bg-[#EA580C] px-2.5 py-0.5 text-[11.5px] font-semibold text-white shadow-xs hover:bg-[#C2410C] dark:bg-[#F59E0B] dark:text-[#18191F] dark:hover:bg-[#FBBF24]"
-                      : isOverdue
-                        ? "bg-[var(--danger-bg)] px-2 py-0.5 text-[12px] font-medium text-[var(--danger-text)]"
-                        : pillText
-                          ? "border border-[var(--note-card-border)] bg-[var(--note-surface)] px-2 py-0.5 text-[12px] font-medium text-[var(--note-text-secondary)] hover:bg-[var(--note-btn-hover)] hover:text-[var(--note-text)]"
-                          : "rounded-[7px] p-1 text-[var(--note-text-muted)] opacity-55 hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-100"
-                  }`}
-                >
-                  {isPendingReminder ? (
-                    <BellRing className="h-3 w-3 shrink-0 fill-current" />
-                  ) : isNotifiedReminder ? (
-                    <Bell className="h-3 w-3 shrink-0" />
-                  ) : (
-                    <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  {pillText && <span>{pillText}</span>}
-                </button>
-              );
-            })()}
-            {openScheduleTaskId === task.id && (
-              <DateAndReminderPopover
-                dueDate={task.dueDate}
-                remindAt={task.remindAt}
-                allowReminder
-                onSave={async (schedule) => {
-                  await onUpdateSchedule(task, schedule);
-                }}
-                onClose={() => setOpenScheduleTaskId(null)}
-              />
-            )}
-          </div>
-
-          {/* Row More Menu */}
-          <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              aria-label={`更多任务操作：${task.title}`}
-              onClick={() => {
-                setOpenScheduleTaskId(null);
-                setOpenMenuTaskId(openMenuTaskId === task.id ? null : task.id);
-              }}
-              className="flex h-6 w-6 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-50 transition hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-100 focus:opacity-100"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </button>
-
-            {openMenuTaskId === task.id && (
-              <FloatingPopover
-                role="menu"
-                ariaLabel={`任务操作：${task.title}`}
-                width={156}
-                onClose={() => setOpenMenuTaskId(null)}
+          {/* Top-Right Controls: hover quick triggers (when no meta row) + More Menu */}
+          <div className="flex shrink-0 items-center gap-1 pt-[0.5px]">
+            {!hasMetaRow && (
+              <div
+                className={`absolute right-9 top-[7px] z-10 flex items-center gap-0.5 rounded-[8px] border border-[var(--note-card-border)] bg-[var(--note-card-hover)]/95 px-1 py-0.5 shadow-xs backdrop-blur-xs transition ${
+                  hasQuickPopoverOpen
+                    ? "pointer-events-auto opacity-100"
+                    : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                }`}
               >
-                <div className="p-1 text-[var(--text-primary)]">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenuTaskId(null);
-                      setOpenScheduleTaskId(task.id);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
-                  >
-                    <CalendarClock className="h-3.5 w-3.5" />
-                    日期与提醒
-                  </button>
-                  {index > 0 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpenMenuTaskId(null);
-                        void moveIncompleteTask(task.id, -1);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                      上移
-                    </button>
-                  )}
-                  {index < incompleteTasks.length - 1 && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpenMenuTaskId(null);
-                        void moveIncompleteTask(task.id, 1);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
-                    >
-                      <ArrowDown className="h-3.5 w-3.5" />
-                      下移
-                    </button>
-                  )}
-                  <div className="my-1 border-t border-[var(--border-subtle)]" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenuTaskId(null);
-                      setDeleteTarget(task);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] text-[var(--danger-text)] hover:bg-[var(--danger-bg)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    删除此项
-                  </button>
-                </div>
-              </FloatingPopover>
+                {statusControl}
+                {priorityControl}
+                {scheduleControl}
+              </div>
             )}
+
+            {/* Row More Menu */}
+            <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                aria-label={`更多任务操作：${task.title}`}
+                onClick={() => {
+                  setOpenScheduleTaskId(null);
+                  setOpenPriorityTaskId(null);
+                  setOpenStatusTaskId(null);
+                  setOpenMenuTaskId(openMenuTaskId === task.id ? null : task.id);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-[7px] text-[var(--note-text-muted)] opacity-50 transition hover:bg-[var(--note-surface)] hover:text-[var(--note-text)] group-hover:opacity-100 focus:opacity-100"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+
+              {openMenuTaskId === task.id && (
+                <FloatingPopover
+                  role="menu"
+                  ariaLabel={`任务操作：${task.title}`}
+                  width={186}
+                  onClose={() => setOpenMenuTaskId(null)}
+                >
+                  <div className="p-1.5 text-[var(--text-primary)]">
+                    {/* Quick 3-State Status Row */}
+                    <div className="px-1.5 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+                      状态
+                    </div>
+                    <div className="mb-1.5 grid grid-cols-3 gap-1 px-1">
+                      {TASK_STATUS_OPTIONS.map((opt) => {
+                        const active = taskStatus === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setOpenMenuTaskId(null);
+                              void onUpdateTaskStatus(task, opt.key);
+                            }}
+                            className={`flex flex-col items-center justify-center gap-0.5 rounded-[7px] py-1 text-[11px] font-medium transition ${
+                              active
+                                ? "bg-[var(--accent-soft)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                                : "hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            {opt.key === "in_progress" ? (
+                              <PlayCircle className={`h-3 w-3 ${opt.colorClass}`} />
+                            ) : opt.key === "completed" ? (
+                              <CheckCircle2 className={`h-3 w-3 ${opt.colorClass}`} />
+                            ) : (
+                              <Circle className={`h-3 w-3 ${opt.colorClass}`} />
+                            )}
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Quick 4-level Priority Row */}
+                    <div className="px-1.5 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+                      优先级
+                    </div>
+                    <div className="mb-1.5 grid grid-cols-4 gap-1 px-1">
+                      {TASK_PRIORITY_OPTIONS.map((opt) => {
+                        const active = (task.priority ?? "none") === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            title={opt.label}
+                            onClick={() => {
+                              setOpenMenuTaskId(null);
+                              void onUpdateTaskPriority(task, opt.key);
+                            }}
+                            className={`flex flex-col items-center justify-center gap-0.5 rounded-[7px] py-1 text-[11px] font-medium transition ${
+                              active
+                                ? "bg-[var(--accent-soft)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                                : "hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            <Flag
+                              className={`h-3 w-3 ${opt.colorClass} ${
+                                opt.key !== "none" ? "fill-current" : ""
+                              }`}
+                            />
+                            <span>{opt.shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuTaskId(null);
+                        onOpenEditTask(task);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      编辑详情
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuTaskId(null);
+                        setOpenScheduleTaskId(task.id);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5" />
+                      日期与提醒
+                    </button>
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuTaskId(null);
+                          void moveIncompleteTask(task.id, -1);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                        上移
+                      </button>
+                    )}
+                    {index < incompleteTasks.length - 1 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenMenuTaskId(null);
+                          void moveIncompleteTask(task.id, 1);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                        下移
+                      </button>
+                    )}
+                    <div className="my-1 border-t border-[var(--border-subtle)]" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpenMenuTaskId(null);
+                        setDeleteTarget(task);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] text-[var(--danger-text)] hover:bg-[var(--danger-bg)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除此项
+                    </button>
+                  </div>
+                </FloatingPopover>
+              )}
+            </div>
           </div>
+
+          {/* Row 2: Unified Metadata Pills + Remark Expand Toggle + Unset Quick Triggers */}
+          {hasMetaRow && (
+            <div className="col-start-3 col-span-2 mt-1.5 flex flex-wrap items-center gap-1.5">
+              {isInProgress && statusControl}
+              {hasPriority && priorityControl}
+              {hasSchedulePill && scheduleControl}
+              {hasRemark && renderRemarkToggle(task, isRemarkExpanded, false)}
+              {(!isInProgress || !hasPriority || !hasSchedulePill) && (
+                <div className="flex items-center gap-0.5">
+                  {!isInProgress && statusControl}
+                  {!hasPriority && priorityControl}
+                  {!hasSchedulePill && scheduleControl}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Row 3: Expanded Remark Drawer (shown only after clicking expand) */}
+          {isRemarkExpanded && renderExpandedRemark(task, false)}
         </div>
         {showDropLineAfter && (
           <div className="pointer-events-none absolute -bottom-[4px] left-2 right-2 z-40 h-[2.5px] rounded-full bg-[var(--accent-primary)] shadow-xs" />
-        )}
-
-        {/* Inline Insert Row below the pressed-Enter task */}
-        {insertAfterId === task.id && (
-          <div className="my-1.5 flex items-start gap-2 rounded-[10px] border border-[var(--note-surface-border)] bg-[var(--note-surface-focus)] px-3 py-2 shadow-2xs ring-2 ring-[var(--accent-soft)]">
-            <Plus className="mt-[3px] h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
-            <AutoResizeTextarea
-              ref={inlineInsertInputRef}
-              value={inlineInsertText}
-              placeholder="输入新待办，回车继续..."
-              onCompositionStart={() => {
-                isComposingRef.current = true;
-              }}
-              onCompositionEnd={() => {
-                isComposingRef.current = false;
-              }}
-              onChange={(e) => setInlineInsertText(e.target.value.replace(/\r?\n/g, " "))}
-              onPaste={handleInlineInsertPaste}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !isComposingRef.current && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void commitInlineInsert(true);
-                } else if (e.key === "Escape") {
-                  setInsertAfterId(null);
-                  setInlineInsertText("");
-                }
-              }}
-              onBlur={() => void commitInlineInsert(false)}
-              className="inline-input min-w-0 flex-1 bg-transparent text-[15px] leading-[22px] text-[var(--note-text)] placeholder:text-[var(--note-text-muted)]"
-            />
-          </div>
         )}
       </div>
     );
@@ -766,91 +976,28 @@ export function ChecklistEditor({
         />
       </div>
 
-      {/* Top Add-Task Composer (always reachable below title) */}
-      <div
+      {/* Clean Top Add-Task Trigger (opens dedicated Task Editor popup window) */}
+      <button
+        ref={addButtonRef}
+        type="button"
+        onClick={onOpenAddTask}
         style={{ boxShadow: "var(--note-card-shadow)" }}
-        className="group/add mb-2.5 flex items-start gap-2 rounded-[12px] border border-[var(--note-input-border)] bg-[var(--note-input-bg)] px-2.5 py-2 transition focus-within:border-[var(--accent-primary)] focus-within:shadow-[var(--note-card-shadow-hover)] focus-within:ring-2 focus-within:ring-[var(--accent-soft)] hover:border-[var(--note-tone-accent)]/45"
+        className="group/add mb-2.5 flex w-full items-center justify-between gap-2 rounded-[12px] border border-[var(--note-input-border)] bg-[var(--note-input-bg)] px-3 py-2 text-left transition hover:border-[var(--accent-primary)]/50 hover:shadow-[var(--note-card-shadow-hover)]"
       >
-        <span className="mt-[1px] flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-2xs transition group-focus-within/add:scale-105">
-          <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
-        </span>
-        <AutoResizeTextarea
-          ref={newTaskInputRef}
-          value={newTaskText}
-          placeholder="添加待办..."
-          aria-label="添加待办"
-          onCompositionStart={() => {
-            isComposingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            isComposingRef.current = false;
-          }}
-          onChange={(e) => setNewTaskText(e.target.value.replace(/\r?\n/g, " "))}
-          onKeyDown={handleNewTaskKeyDown}
-          onPaste={handleNewTaskPaste}
-          onBlur={() => {
-            if (!showNewTaskSchedule) {
-              void commitNewTask(false);
-            }
-          }}
-          className="inline-input min-w-0 flex-1 bg-transparent text-[15px] leading-[22px] text-[var(--note-text)] placeholder:text-[var(--note-text-muted)]/80"
-        />
-
-        {newTaskText.trim().length > 0 && (
-          <span className="hidden shrink-0 rounded-[5px] bg-[var(--note-surface)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--note-text-muted)] sm:inline">
-            ↵ 回车
+        <span className="flex items-center gap-2">
+          <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-on-primary)] shadow-2xs transition group-hover/add:scale-105">
+            <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
           </span>
-        )}
+          <span className="text-[14.5px] font-medium text-[var(--note-text-secondary)] group-hover/add:text-[var(--note-text)]">
+            添加待办
+          </span>
+        </span>
+        <span className="rounded-[6px] bg-[var(--note-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--note-text-muted)]">
+          打开表单
+        </span>
+      </button>
 
-        {/* Always-Discoverable Date & Reminder Trigger for New Task */}
-        <div className="relative shrink-0 pt-[1px]">
-          <button
-            type="button"
-            aria-label="新任务日期与提醒"
-            title="设置截止日期与到点提醒"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.stopPropagation();
-              setShowNewTaskSchedule((v) => !v);
-            }}
-            className={`flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition tabular-nums ${
-              newTaskRemindAt
-                ? "bg-[#EA580C] font-semibold text-white shadow-xs dark:bg-[#F59E0B] dark:text-[#18191F]"
-                : newTaskDue
-                  ? "border border-[var(--note-tone-accent)]/30 bg-[var(--note-surface)] text-[var(--note-tone-accent)]"
-                  : "bg-[var(--note-surface)] text-[var(--note-text-secondary)] hover:bg-[var(--note-btn-hover)] hover:text-[var(--note-text)]"
-            }`}
-          >
-            {newTaskRemindAt ? (
-              <>
-                <BellRing className="h-3 w-3 shrink-0 fill-current" />
-                <span>{formatReminderShort(newTaskRemindAt)}</span>
-              </>
-            ) : (
-              <>
-                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-                <span>{newTaskDue ? formatDueDateLabel(newTaskDue, today) : "时间"}</span>
-              </>
-            )}
-          </button>
-          {showNewTaskSchedule && (
-            <DateAndReminderPopover
-              dueDate={newTaskDue}
-              remindAt={newTaskRemindAt}
-              onSave={({ dueDate, remindAt }) => {
-                setNewTaskDue(dueDate);
-                setNewTaskRemindAt(remindAt);
-                if (newTaskText.trim().length > 0) {
-                  window.setTimeout(() => newTaskInputRef.current?.focus(), 0);
-                }
-              }}
-              onClose={() => setShowNewTaskSchedule(false)}
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Empty Hint or Incomplete Group Container */}
+      {/* Empty Hint or Active Status Groups (In Progress + Incomplete) */}
       {tasks.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-[12px] border border-dashed border-[var(--note-divider)] px-4 py-6 text-center select-none">
           <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--note-surface)] text-[var(--note-tone-accent)]">
@@ -860,7 +1007,7 @@ export function ChecklistEditor({
             暂无待办任务
           </div>
           <p className="mt-0.5 text-[12px] text-[var(--note-text-muted)]">
-            在上方输入待办，回车即可连续录入
+            点击上方“添加待办”在独立窗口中填写任务详情
           </p>
         </div>
       ) : incompleteTasks.length > 0 ? (
@@ -879,6 +1026,12 @@ export function ChecklistEditor({
               <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[12px] font-semibold text-[var(--accent-primary)] tabular-nums">
                 {incompleteTasks.length}
               </span>
+              {inProgressCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#CCFBF1]/85 px-2 py-0.5 text-[11px] font-semibold text-[#0F766E] tabular-nums dark:bg-[#2DD4BF]/18 dark:text-[#5EEAD4]">
+                  <PlayCircle className="h-3 w-3" />
+                  <span>{inProgressCount} 进行中</span>
+                </span>
+              )}
             </span>
             {incompleteExpanded ? (
               <ChevronDown className="h-4 w-4 text-[var(--note-text-muted)]" />
@@ -888,7 +1041,7 @@ export function ChecklistEditor({
           </button>
 
           {incompleteExpanded && (
-            <div className="flex flex-col gap-1.5 border-t border-[var(--note-divider)] p-2">
+            <div className="flex flex-col gap-2 border-t border-[var(--note-divider)] p-2">
               {incompleteTasks.map((task, idx) => renderTaskRow(task, idx, false))}
             </div>
           )}

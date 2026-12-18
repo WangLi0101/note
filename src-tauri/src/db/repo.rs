@@ -2,8 +2,8 @@ use crate::domain::{
     clamp_window_opacity, compute_display_title, compute_progress, compute_text_excerpt,
     validate_due_date, AppError, AppSettings, ChecklistProgress, Note, NoteColor, NoteDetail,
     NoteKind, NoteListResult, NotePartition, NoteSummary, PreviewTask, ReminderAlertItem,
-    RestoreMode, Task, TaskCounts, TaskFilter, TaskListResult, TaskWithNote, WindowState,
-    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_OPACITY, DEFAULT_WINDOW_WIDTH,
+    RestoreMode, Task, TaskCounts, TaskFilter, TaskListResult, TaskPriority, TaskStatus,
+    TaskWithNote, WindowState, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_OPACITY, DEFAULT_WINDOW_WIDTH,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -18,11 +18,14 @@ where
     Deserialize::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTaskInput {
     pub id: Option<String>,
     pub title: String,
+    pub remark: Option<String>,
+    pub priority: Option<TaskPriority>,
+    pub status: Option<TaskStatus>,
     pub due_date: Option<String>,
     pub remind_at: Option<i64>,
 }
@@ -55,6 +58,9 @@ pub struct PatchTaskInput {
     pub task_id: String,
     pub expected_revision: i64,
     pub title: Option<String>,
+    pub remark: Option<String>,
+    pub priority: Option<TaskPriority>,
+    pub status: Option<TaskStatus>,
     pub completed: Option<bool>,
     /// Omitted -> None (unchanged); JSON null -> Some(None) (clear); JSON "YYYY-MM-DD" -> Some(Some(...))
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -128,13 +134,24 @@ fn row_to_note(row: &Row) -> rusqlite::Result<Note> {
 }
 
 fn row_to_task(row: &Row) -> rusqlite::Result<Task> {
+    let priority_str: String = row.get("priority")?;
+    let status_str: String = row.get("status")?;
+    let completed_at: Option<i64> = row.get("completed_at")?;
+    let status = TaskStatus::from_db(&status_str).unwrap_or(if completed_at.is_some() {
+        TaskStatus::Completed
+    } else {
+        TaskStatus::Todo
+    });
     Ok(Task {
         id: row.get("id")?,
         note_id: row.get("note_id")?,
         title: row.get("title")?,
+        remark: row.get("remark")?,
+        priority: TaskPriority::from_db(&priority_str).unwrap_or(TaskPriority::None),
+        status,
         position: row.get("position")?,
         created_at: row.get("created_at")?,
-        completed_at: row.get("completed_at")?,
+        completed_at,
         due_date: row.get("due_date")?,
         remind_at: row.get("remind_at")?,
         notified_at: row.get("notified_at")?,
@@ -211,7 +228,7 @@ pub fn mark_initialized(conn: &Connection) -> Result<(), AppError> {
 
 fn load_tasks_for_note(conn: &Connection, note_id: &str) -> Result<Vec<Task>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT id, note_id, title, position, created_at, completed_at, due_date, remind_at, notified_at, revision
+        "SELECT id, note_id, title, remark, priority, status, position, created_at, completed_at, due_date, remind_at, notified_at, revision
          FROM tasks
          WHERE note_id = ?1
          ORDER BY
@@ -276,7 +293,15 @@ pub fn create_note(
     let body = input.body.unwrap_or_default();
     let color = input.color.unwrap_or_default();
 
-    let mut clean_tasks: Vec<(String, String, Option<String>, Option<i64>)> = Vec::new();
+    let mut clean_tasks: Vec<(
+        String,
+        String,
+        String,
+        TaskPriority,
+        TaskStatus,
+        Option<String>,
+        Option<i64>,
+    )> = Vec::new();
     if let Some(tasks) = input.tasks {
         for t in tasks {
             let trimmed = t.title.trim();
@@ -291,7 +316,15 @@ pub fn create_note(
                 .id
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| Uuid::new_v4().to_string());
-            clean_tasks.push((tid, trimmed.to_string(), due, t.remind_at));
+            let remark = t.remark.map(|r| r.trim().to_string()).unwrap_or_default();
+            let priority = t.priority.unwrap_or(TaskPriority::None);
+            let status = t.status.unwrap_or(TaskStatus::Todo);
+            let remind_at = if status == TaskStatus::Completed {
+                None
+            } else {
+                t.remind_at
+            };
+            clean_tasks.push((tid, trimmed.to_string(), remark, priority, status, due, remind_at));
         }
     }
 
@@ -322,12 +355,17 @@ pub fn create_note(
         params![id, input.kind.as_str(), name, body, color.as_str(), now_ms, now_ms],
     )?;
 
-    for (idx, (tid, title, due, remind_at)) in clean_tasks.into_iter().enumerate() {
+    for (idx, (tid, title, remark, priority, status, due, remind_at)) in clean_tasks.into_iter().enumerate() {
         let pos = ((idx + 1) * 1000) as i64;
+        let completed_at = if status == TaskStatus::Completed {
+            Some(now_ms + idx as i64)
+        } else {
+            None
+        };
         tx.execute(
-            "INSERT INTO tasks (id, note_id, title, position, created_at, completed_at, due_date, remind_at, notified_at, revision)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, NULL, 1)",
-            params![tid, id, title, pos, now_ms + idx as i64, due, remind_at],
+            "INSERT INTO tasks (id, note_id, title, remark, priority, status, position, created_at, completed_at, due_date, remind_at, notified_at, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
+            params![tid, id, title, remark, priority.as_str(), status.as_str(), pos, now_ms + idx as i64, completed_at, due, remind_at],
         )?;
     }
 
@@ -435,7 +473,15 @@ pub fn add_tasks(
         });
     }
 
-    let mut clean: Vec<(String, String, Option<String>, Option<i64>)> = Vec::new();
+    let mut clean: Vec<(
+        String,
+        String,
+        String,
+        TaskPriority,
+        TaskStatus,
+        Option<String>,
+        Option<i64>,
+    )> = Vec::new();
     for t in tasks_input {
         let trimmed = t.title.trim();
         if trimmed.is_empty() {
@@ -449,7 +495,15 @@ pub fn add_tasks(
             .id
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        clean.push((tid, trimmed.to_string(), due, t.remind_at));
+        let remark = t.remark.map(|r| r.trim().to_string()).unwrap_or_default();
+        let priority = t.priority.unwrap_or(TaskPriority::None);
+        let status = t.status.unwrap_or(TaskStatus::Todo);
+        let remind_at = if status == TaskStatus::Completed {
+            None
+        } else {
+            t.remind_at
+        };
+        clean.push((tid, trimmed.to_string(), remark, priority, status, due, remind_at));
     }
 
     if clean.is_empty() {
@@ -480,12 +534,17 @@ pub fn add_tasks(
     };
 
     let mut new_ids: Vec<String> = Vec::with_capacity(clean.len());
-    for (offset, (tid, title, due, remind_at)) in clean.into_iter().enumerate() {
+    for (offset, (tid, title, remark, priority, status, due, remind_at)) in clean.into_iter().enumerate() {
+        let completed_at = if status == TaskStatus::Completed {
+            Some(now_ms + offset as i64)
+        } else {
+            None
+        };
         // Temporary position, renormalized below
         tx.execute(
-            "INSERT INTO tasks (id, note_id, title, position, created_at, completed_at, due_date, remind_at, notified_at, revision)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, NULL, 1)",
-            params![tid, note_id, title, 0i64, now_ms + offset as i64, due, remind_at],
+            "INSERT INTO tasks (id, note_id, title, remark, priority, status, position, created_at, completed_at, due_date, remind_at, notified_at, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, 1)",
+            params![tid, note_id, title, remark, priority.as_str(), status.as_str(), 0i64, now_ms + offset as i64, completed_at, due, remind_at],
         )?;
         existing_all.insert(insert_idx + offset, (tid.clone(), 0));
         new_ids.push(tid);
@@ -535,7 +594,7 @@ pub fn patch_task(
 ) -> Result<PatchTaskResult, AppError> {
     let current_task = conn
         .query_row(
-            "SELECT id, note_id, title, position, created_at, completed_at, due_date, remind_at, notified_at, revision
+            "SELECT id, note_id, title, remark, priority, status, position, created_at, completed_at, due_date, remind_at, notified_at, revision
              FROM tasks WHERE id = ?1",
             params![input.task_id],
             row_to_task,
@@ -569,18 +628,42 @@ pub fn patch_task(
         None => current_task.title.clone(),
     };
 
+    let new_remark = match input.remark {
+        Some(ref r) => r.trim().to_string(),
+        None => current_task.remark.clone(),
+    };
+
+    let new_priority = input.priority.unwrap_or(current_task.priority);
+
     let new_due_date = match input.due_date {
         Some(Some(ref d)) if !d.trim().is_empty() => Some(validate_due_date(d)?),
         Some(_) => None,
         None => current_task.due_date.clone(),
     };
 
+    let mut new_status = current_task.status;
     let mut new_completed_at = current_task.completed_at;
     let mut new_remind_at = current_task.remind_at;
     let mut new_notified_at = current_task.notified_at;
 
-    if let Some(target_completed) = input.completed {
+    if let Some(target_status) = input.status {
+        new_status = target_status;
+        match target_status {
+            TaskStatus::Completed => {
+                if new_completed_at.is_none() {
+                    new_completed_at = Some(now_ms);
+                }
+                // PRD: completing cancels pending reminder
+                new_remind_at = None;
+                new_notified_at = None;
+            }
+            TaskStatus::Todo | TaskStatus::InProgress => {
+                new_completed_at = None;
+            }
+        }
+    } else if let Some(target_completed) = input.completed {
         if target_completed {
+            new_status = TaskStatus::Completed;
             if new_completed_at.is_none() {
                 new_completed_at = Some(now_ms);
             }
@@ -589,6 +672,7 @@ pub fn patch_task(
             new_notified_at = None;
         } else {
             // PRD: uncompleting clears completed_at, keeps due_date & original position, does not restore reminder
+            new_status = TaskStatus::Todo;
             new_completed_at = None;
         }
     }
@@ -610,10 +694,13 @@ pub fn patch_task(
     let tx = conn.transaction()?;
     let affected = tx.execute(
         "UPDATE tasks
-         SET title = ?1, completed_at = ?2, due_date = ?3, remind_at = ?4, notified_at = ?5, revision = ?6
-         WHERE id = ?7 AND revision = ?8",
+         SET title = ?1, remark = ?2, priority = ?3, status = ?4, completed_at = ?5, due_date = ?6, remind_at = ?7, notified_at = ?8, revision = ?9
+         WHERE id = ?10 AND revision = ?11",
         params![
             new_title,
+            new_remark,
+            new_priority.as_str(),
+            new_status.as_str(),
             new_completed_at,
             new_due_date,
             new_remind_at,
@@ -739,7 +826,7 @@ pub fn delete_task(
 
     let current_task = conn
         .query_row(
-            "SELECT id, note_id, title, position, created_at, completed_at, due_date, remind_at, notified_at, revision
+            "SELECT id, note_id, title, remark, priority, status, position, created_at, completed_at, due_date, remind_at, notified_at, revision
              FROM tasks WHERE id = ?1",
             params![task_id],
             row_to_task,
@@ -1022,7 +1109,7 @@ pub fn list_notes(
     } else {
         let search_clause = "(instr(lower(n.name), lower(?1)) > 0
             OR instr(lower(n.body), lower(?1)) > 0
-            OR EXISTS (SELECT 1 FROM tasks t WHERE t.note_id = n.id AND instr(lower(t.title), lower(?1)) > 0))";
+            OR EXISTS (SELECT 1 FROM tasks t WHERE t.note_id = n.id AND (instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.remark), lower(?1)) > 0)))";
         (
             format!("SELECT COUNT(*) FROM notes n WHERE {where_part} AND {search_clause}"),
             format!(
@@ -1094,6 +1181,9 @@ pub fn list_notes(
             .map(|t| PreviewTask {
                 id: t.id.clone(),
                 title: t.title.clone(),
+                remark: t.remark.clone(),
+                priority: t.priority,
+                status: t.status,
                 completed: t.completed_at.is_some(),
                 due_date: t.due_date.clone(),
                 revision: t.revision,
@@ -1142,6 +1232,13 @@ pub fn compute_task_counts(conn: &Connection, today: &str) -> Result<TaskCounts,
         |r| r.get::<_, i64>(0),
     )? as usize;
 
+    let in_progress: usize = conn.query_row(
+        "SELECT COUNT(*) FROM tasks t JOIN notes n ON n.id = t.note_id
+         WHERE n.deleted_at IS NULL AND t.completed_at IS NULL AND t.status = 'in_progress'",
+        [],
+        |r| r.get::<_, i64>(0),
+    )? as usize;
+
     let incomplete: usize = conn.query_row(
         "SELECT COUNT(*) FROM tasks t JOIN notes n ON n.id = t.note_id
          WHERE n.deleted_at IS NULL AND t.completed_at IS NULL",
@@ -1160,6 +1257,7 @@ pub fn compute_task_counts(conn: &Connection, today: &str) -> Result<TaskCounts,
         today_total: today_overdue + today_due,
         today_overdue,
         today_due,
+        in_progress,
         incomplete,
         overdue: today_overdue,
         completed,
@@ -1182,17 +1280,22 @@ pub fn list_tasks(
     let (filter_clause, order_clause, uses_today) = match filter {
         TaskFilter::Today => (
             "t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date <= ?1",
-            "t.due_date ASC, t.created_at ASC, t.id ASC",
+            "t.due_date ASC, CASE t.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, t.created_at ASC, t.id ASC",
             true,
+        ),
+        TaskFilter::InProgress => (
+            "t.completed_at IS NULL AND t.status = 'in_progress'",
+            "CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END ASC, t.due_date ASC, CASE t.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, t.created_at ASC, t.id ASC",
+            false,
         ),
         TaskFilter::Incomplete => (
             "t.completed_at IS NULL",
-            "CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END ASC, t.due_date ASC, t.created_at ASC, t.id ASC",
+            "CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END ASC, t.due_date ASC, CASE t.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, t.created_at ASC, t.id ASC",
             false,
         ),
         TaskFilter::Overdue => (
             "t.completed_at IS NULL AND t.due_date IS NOT NULL AND t.due_date < ?1",
-            "t.due_date ASC, t.created_at ASC, t.id ASC",
+            "t.due_date ASC, CASE t.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, t.created_at ASC, t.id ASC",
             true,
         ),
         TaskFilter::Completed => (
@@ -1202,13 +1305,13 @@ pub fn list_tasks(
         ),
     };
 
-    // Note: search matches task title AND checklist name (or derived display title)
+    // Note: search matches task title, remark AND checklist name (or derived display title)
     let search_clause = if kw.is_empty() {
         ""
     } else if uses_today {
-        " AND (instr(lower(t.title), lower(?2)) > 0 OR instr(lower(n.name), lower(?2)) > 0)"
+        " AND (instr(lower(t.title), lower(?2)) > 0 OR instr(lower(t.remark), lower(?2)) > 0 OR instr(lower(n.name), lower(?2)) > 0)"
     } else {
-        " AND (instr(lower(t.title), lower(?1)) > 0 OR instr(lower(n.name), lower(?1)) > 0)"
+        " AND (instr(lower(t.title), lower(?1)) > 0 OR instr(lower(t.remark), lower(?1)) > 0 OR instr(lower(n.name), lower(?1)) > 0)"
     };
 
     let base_from = "FROM tasks t
@@ -1222,7 +1325,7 @@ pub fn list_tasks(
     };
 
     let sql = format!(
-        "SELECT t.id, t.note_id, t.title, t.position, t.created_at, t.completed_at, t.due_date, t.remind_at, t.notified_at, t.revision,
+        "SELECT t.id, t.note_id, t.title, t.remark, t.priority, t.status, t.position, t.created_at, t.completed_at, t.due_date, t.remind_at, t.notified_at, t.revision,
                 n.name AS note_name,
                 n.color AS note_color,
                 COALESCE(w.is_open, 0) AS note_is_open,
@@ -1305,7 +1408,7 @@ pub fn query_due_reminders(
     is_missed: bool,
 ) -> Result<Vec<ReminderAlertItem>, AppError> {
     let mut stmt = conn.prepare(
-        "SELECT t.id AS task_id, t.note_id, t.title AS task_title, t.remind_at,
+        "SELECT t.id AS task_id, t.note_id, t.title AS task_title, t.remark AS task_remark, t.remind_at,
                 n.name AS note_name, n.color AS note_color
          FROM tasks t
          JOIN notes n ON n.id = t.note_id
@@ -1320,6 +1423,7 @@ pub fn query_due_reminders(
         .query_map(params![now_ms], |row| {
             let note_name: String = row.get("note_name")?;
             let task_title: String = row.get("task_title")?;
+            let task_remark: String = row.get("task_remark")?;
             let color_str: String = row.get("note_color")?;
             let note_title = if !note_name.trim().is_empty() {
                 note_name
@@ -1330,6 +1434,7 @@ pub fn query_due_reminders(
                 task_id: row.get("task_id")?,
                 note_id: row.get("note_id")?,
                 task_title,
+                task_remark,
                 note_title,
                 note_color: NoteColor::from_db(&color_str).unwrap_or(NoteColor::Yellow),
                 remind_at: row.get("remind_at")?,

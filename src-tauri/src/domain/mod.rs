@@ -86,6 +86,74 @@ impl Default for NoteColor {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskPriority {
+    #[default]
+    None,
+    Low,
+    Medium,
+    High,
+}
+
+impl TaskPriority {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TaskPriority::None => "none",
+            TaskPriority::Low => "low",
+            TaskPriority::Medium => "medium",
+            TaskPriority::High => "high",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Result<Self, AppError> {
+        match s {
+            "none" => Ok(TaskPriority::None),
+            "low" => Ok(TaskPriority::Low),
+            "medium" => Ok(TaskPriority::Medium),
+            "high" => Ok(TaskPriority::High),
+            _ => Err(AppError::Validation(format!("Invalid task priority: {s}"))),
+        }
+    }
+
+    pub fn export_tag(&self) -> Option<&'static str> {
+        match self {
+            TaskPriority::None => Option::None,
+            TaskPriority::Low => Some("低"),
+            TaskPriority::Medium => Some("中"),
+            TaskPriority::High => Some("高"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    #[default]
+    Todo,
+    InProgress,
+    Completed,
+}
+
+impl TaskStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TaskStatus::Todo => "todo",
+            TaskStatus::InProgress => "in_progress",
+            TaskStatus::Completed => "completed",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Result<Self, AppError> {
+        match s {
+            "todo" => Ok(TaskStatus::Todo),
+            "in_progress" => Ok(TaskStatus::InProgress),
+            "completed" => Ok(TaskStatus::Completed),
+            _ => Err(AppError::Validation(format!("Invalid task status: {s}"))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -106,6 +174,9 @@ pub struct Task {
     pub id: String,
     pub note_id: String,
     pub title: String,
+    pub remark: String,
+    pub priority: TaskPriority,
+    pub status: TaskStatus,
     pub position: i64,
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -153,6 +224,7 @@ impl WindowState {
 #[serde(rename_all = "camelCase")]
 pub struct ChecklistProgress {
     pub completed: usize,
+    pub in_progress: usize,
     pub total: usize,
 }
 
@@ -171,6 +243,9 @@ pub struct NoteDetail {
 pub struct PreviewTask {
     pub id: String,
     pub title: String,
+    pub remark: String,
+    pub priority: TaskPriority,
+    pub status: TaskStatus,
     pub completed: bool,
     pub due_date: Option<String>,
     pub revision: i64,
@@ -213,9 +288,10 @@ pub enum NotePartition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum TaskFilter {
     Today,
+    InProgress,
     Incomplete,
     Overdue,
     Completed,
@@ -237,6 +313,7 @@ pub struct TaskCounts {
     pub today_total: usize,
     pub today_overdue: usize,
     pub today_due: usize,
+    pub in_progress: usize,
     pub incomplete: usize,
     pub overdue: usize,
     pub completed: usize,
@@ -291,6 +368,8 @@ pub struct ReminderAlertItem {
     pub task_id: String,
     pub note_id: String,
     pub task_title: String,
+    #[serde(default)]
+    pub task_remark: String,
     pub note_title: String,
     pub note_color: NoteColor,
     pub remind_at: i64,
@@ -321,6 +400,28 @@ pub struct UndoToastPayload {
     pub title: String,
     pub revision: i64,
     pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftNoteMeta {
+    pub name: String,
+    pub color: NoteColor,
+    pub pinned: bool,
+    pub collapsed: bool,
+    pub opacity: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskEditorContext {
+    pub mode: String, // "create" | "edit"
+    pub note_id: Option<String>,
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub is_draft_note: bool,
+    pub default_due_date: Option<String>,
+    pub draft_meta: Option<DraftNoteMeta>,
 }
 
 #[derive(Debug, Error)]
@@ -474,8 +575,13 @@ pub fn compute_text_excerpt(body: &str) -> String {
 /// Compute checklist progress from tasks.
 pub fn compute_progress(tasks: &[Task]) -> ChecklistProgress {
     let total = tasks.len();
-    let completed = tasks.iter().filter(|t| t.completed_at.is_some()).count();
-    ChecklistProgress { completed, total }
+    let completed = tasks.iter().filter(|t| t.status == TaskStatus::Completed).count();
+    let in_progress = tasks.iter().filter(|t| t.status == TaskStatus::InProgress).count();
+    ChecklistProgress {
+        completed,
+        in_progress,
+        total,
+    }
 }
 
 /// Format note content for UTF-8 `.txt` export per PRD F06.
@@ -505,11 +611,29 @@ pub fn format_note_for_export(detail: &NoteDetail) -> String {
             completed.sort_by(|a, b| b.completed_at.cmp(&a.completed_at).then(b.id.cmp(&a.id)));
 
             for task in incomplete.into_iter().chain(completed.into_iter()) {
-                let marker = if task.completed_at.is_some() { "[x]" } else { "[ ]" };
+                let marker = match task.status {
+                    TaskStatus::Completed => "[x]",
+                    TaskStatus::InProgress => "[-]",
+                    TaskStatus::Todo => "[ ]",
+                };
+                let priority_prefix = match task.priority.export_tag() {
+                    Some(tag) => format!("[{tag}] "),
+                    None => String::new(),
+                };
                 if let Some(ref due) = task.due_date {
-                    lines.push(format!("{marker} {} (截止: {due})", task.title));
+                    lines.push(format!("{marker} {priority_prefix}{} (截止: {due})", task.title));
                 } else {
-                    lines.push(format!("{marker} {}", task.title));
+                    lines.push(format!("{marker} {priority_prefix}{}", task.title));
+                }
+                let trimmed_remark = task.remark.trim();
+                if !trimmed_remark.is_empty() {
+                    let mut remark_lines = trimmed_remark.lines();
+                    if let Some(first_line) = remark_lines.next() {
+                        lines.push(format!("    备注: {first_line}"));
+                        for extra_line in remark_lines {
+                            lines.push(format!("    {extra_line}"));
+                        }
+                    }
                 }
             }
             lines.join("\n")

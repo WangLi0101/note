@@ -23,6 +23,7 @@ import type {
   ReminderValidationResult,
   ReorderTasksResult,
   RestoreMode,
+  TaskEditorContext,
   TaskFilter,
   TaskListResult,
   UndoToastPayload,
@@ -156,6 +157,14 @@ export const ipc = {
 
   dismissUndoToast: () => invoke<void>("dismiss_undo_toast"),
 
+  openTaskEditor: (context: TaskEditorContext) =>
+    invoke<void>("open_task_editor", { context }),
+
+  getTaskEditorContext: () =>
+    invoke<TaskEditorContext | null>("get_task_editor_context"),
+
+  closeTaskEditor: () => invoke<void>("close_task_editor"),
+
   ackWindowFlush: (params: { noteId: string; ok: boolean }) =>
     invoke<void>("ack_window_flush", params),
 
@@ -214,4 +223,9 @@ export const events = {
 
   onWindowExpanded: (cb: () => void): Promise<UnlistenFn> =>
     listen("window-expanded", () => cb()),
+
+  onTaskEditorContext: (
+    cb: (context: TaskEditorContext) => void,
+  ): Promise<UnlistenFn> =>
+    listen<TaskEditorContext>("task-editor-context", (ev) => cb(ev.payload)),
 };

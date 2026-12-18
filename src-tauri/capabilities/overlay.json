@@ -1,15 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "overlay-capability",
-  "description": "Capabilities for floating toast and reminder windows",
-  "windows": ["toast", "reminder"],
+  "description": "Capabilities for floating toast, reminder, and task-editor windows",
+  "windows": ["toast", "reminder", "task-editor"],
   "permissions": [
     "core:default",
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
-    "core:event:default"
+    "core:event:default",
+    "notification:default"
   ]
 }

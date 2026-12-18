@@ -4,7 +4,11 @@ export type NoteColor = "yellow" | "blue" | "green" | "pink" | "purple" | "gray"
 
 export type NotePartition = "all" | "trash";
 
-export type TaskFilter = "today" | "incomplete" | "overdue" | "completed";
+export type TaskFilter = "today" | "in_progress" | "incomplete" | "overdue" | "completed";
+
+export type TaskPriority = "none" | "low" | "medium" | "high";
+
+export type TaskStatus = "todo" | "in_progress" | "completed";
 
 export type RestoreMode = "undo" | "fromtrash";
 
@@ -35,6 +39,9 @@ export interface Task {
   id: string;
   noteId: string;
   title: string;
+  remark: string;
+  priority: TaskPriority;
+  status: TaskStatus;
   position: number;
   createdAt: number;
   completedAt: number | null;
@@ -60,6 +67,7 @@ export interface WindowState {
 
 export interface ChecklistProgress {
   completed: number;
+  inProgress: number;
   total: number;
 }
 
@@ -74,6 +82,9 @@ export interface NoteDetail {
 export interface PreviewTask {
   id: string;
   title: string;
+  remark: string;
+  priority: TaskPriority;
+  status: TaskStatus;
   completed: boolean;
   dueDate: string | null;
   revision: number;
@@ -116,6 +127,7 @@ export interface TaskCounts {
   todayTotal: number;
   todayOverdue: number;
   todayDue: number;
+  inProgress: number;
   incomplete: number;
   overdue: number;
   completed: number;
@@ -140,6 +152,7 @@ export interface ReminderAlertItem {
   taskId: string;
   noteId: string;
   taskTitle: string;
+  taskRemark?: string;
   noteTitle: string;
   noteColor: NoteColor;
   remindAt: number;
@@ -166,6 +179,23 @@ export interface UndoToastPayload {
   durationMs: number;
 }
 
+export interface DraftNoteMeta {
+  name: string;
+  color: NoteColor;
+  pinned: boolean;
+  collapsed: boolean;
+  opacity: number;
+}
+
+export interface TaskEditorContext {
+  mode: "create" | "edit";
+  noteId: string | null;
+  taskId: string | null;
+  isDraftNote?: boolean;
+  defaultDueDate?: string | null;
+  draftMeta?: DraftNoteMeta | null;
+}
+
 export interface IpcErrorPayload {
   code:
     | "VALIDATION_ERROR"
@@ -181,6 +211,9 @@ export interface IpcErrorPayload {
 export interface NewTaskInput {
   id?: string;
   title: string;
+  remark?: string;
+  priority?: TaskPriority;
+  status?: TaskStatus;
   dueDate?: string | null;
   remindAt?: number | null;
 }
@@ -207,6 +240,9 @@ export interface PatchTaskInput {
   taskId: string;
   expectedRevision: number;
   title?: string;
+  remark?: string;
+  priority?: TaskPriority;
+  status?: TaskStatus;
   completed?: boolean;
   dueDate?: string | null;
   remindAt?: number | null;

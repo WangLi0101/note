@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
-import { BellRing, Clock, ExternalLink, X } from "lucide-react";
+import { BellRing, Clock, ExternalLink, FileText, X } from "lucide-react";
 import { useThemeSettings } from "../../hooks/useThemeSettings";
 import { formatReminderShort } from "../../lib/date";
 import { events, ipc, isTauriRuntime, parseIpcError } from "../../lib/ipc/client";
 import { NOTE_COLOR_MAP } from "../../lib/theme";
 import type { ReminderAlertItem } from "../../types/note";
 
-export function ReminderWindowApp() {
+interface ReminderWindowAppProps {
+  initialAlerts?: ReminderAlertItem[];
+}
+
+export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}) {
   useThemeSettings();
-  const [alerts, setAlerts] = useState<ReminderAlertItem[]>([]);
+  const [alerts, setAlerts] = useState<ReminderAlertItem[]>(() => initialAlerts ?? []);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -102,23 +106,32 @@ export function ReminderWindowApp() {
       {/* Alerts List */}
       <div
         className={`thin-scrollbar flex-1 overflow-y-auto px-3 py-2.5 ${
-          isSingle ? "flex flex-col justify-center" : "space-y-2"
+          isSingle ? "flex flex-col" : "space-y-2"
         }`}
       >
         {alerts.map((item) => {
           const dot = NOTE_COLOR_MAP[item.noteColor]?.dot ?? "#F5C842";
+          const remarkText = (item.taskRemark ?? "").trim();
 
           if (isSingle) {
             return (
               <div
                 key={item.taskId}
-                className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3.5 py-2.5"
+                className="my-auto rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3.5 py-2.5"
               >
-                <div className="line-clamp-2 text-[14.5px] font-semibold leading-[21px] text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
+                <div className="text-[14.5px] font-semibold leading-[22px] text-[var(--text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                   {item.taskTitle}
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="inline-flex min-w-0 max-w-[190px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
+                {remarkText && (
+                  <div className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2.5 py-2 text-[13px] leading-[19px] text-[var(--text-secondary)]">
+                    <FileText className="mt-[2.5px] h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      {remarkText}
+                    </span>
+                  </div>
+                )}
+                <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="inline-flex min-w-0 max-w-[210px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                       style={{ backgroundColor: dot }}
@@ -137,14 +150,22 @@ export function ReminderWindowApp() {
           return (
             <div
               key={item.taskId}
-              className="flex items-center justify-between gap-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3 py-2.5"
+              className="flex items-start justify-between gap-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3 py-2.5"
             >
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                <div className="text-[13.5px] font-semibold leading-[20px] text-[var(--text-primary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                   {item.taskTitle}
                 </div>
+                {remarkText && (
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2 py-1.5 text-[12px] leading-[17.5px] text-[var(--text-secondary)]">
+                    <FileText className="mt-[2px] h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      {remarkText}
+                    </span>
+                  </div>
+                )}
                 <div className="mt-1.5 flex items-center gap-2 text-[11.5px]">
-                  <span className="inline-flex min-w-0 max-w-[130px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
+                  <span className="inline-flex min-w-0 max-w-[140px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                       style={{ backgroundColor: dot }}
@@ -158,7 +179,7 @@ export function ReminderWindowApp() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1 pt-0.5">
                 <button
                   type="button"
                   onClick={() => void handleLocate(item)}

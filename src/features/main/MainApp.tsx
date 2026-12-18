@@ -24,6 +24,8 @@ import type {
   PreviewTask,
   TaskFilter,
   TaskListResult,
+  TaskPriority,
+  TaskStatus,
   TaskWithNote,
 } from "../../types/note";
 import { NotesGridView } from "../notes/NotesGridView";
@@ -237,6 +239,79 @@ export function MainApp() {
     }
   };
 
+  const handleOpenAddTask = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.openTaskEditor({
+        mode: "create",
+        noteId: null,
+        taskId: null,
+        isDraftNote: false,
+        defaultDueDate: getLocalToday(),
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        message: parseIpcError(err).message,
+        durationMs: 3500,
+      });
+    }
+  };
+
+  const handleOpenEditTask = async (item: TaskWithNote) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.openTaskEditor({
+        mode: "edit",
+        noteId: item.task.noteId,
+        taskId: item.task.id,
+        isDraftNote: false,
+      });
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        message: parseIpcError(err).message,
+        durationMs: 3500,
+      });
+    }
+  };
+
+  const handleUpdatePriority = async (item: TaskWithNote, priority: TaskPriority) => {
+    try {
+      await ipc.patchTask({
+        taskId: item.task.id,
+        expectedRevision: item.task.revision,
+        priority,
+      });
+      await fetchData();
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        message: parseIpcError(err).message,
+        durationMs: 3500,
+      });
+      await fetchData();
+    }
+  };
+
+  const handleUpdateStatus = async (item: TaskWithNote, status: TaskStatus) => {
+    try {
+      await ipc.patchTask({
+        taskId: item.task.id,
+        expectedRevision: item.task.revision,
+        status,
+      });
+      await fetchData();
+    } catch (err) {
+      setToast({
+        id: Date.now(),
+        message: parseIpcError(err).message,
+        durationMs: 3500,
+      });
+      await fetchData();
+    }
+  };
+
   const handleTogglePreviewTask = async (task: PreviewTask) => {
     try {
       await ipc.patchTask({
@@ -349,7 +424,7 @@ export function MainApp() {
 
   const searchPlaceholder =
     tab === "todo"
-      ? "搜索任务或所属清单..."
+      ? "搜索任务、备注或所属清单..."
       : tab === "all"
         ? "搜索便签墙..."
         : "搜索回收站...";
@@ -580,8 +655,12 @@ export function MainApp() {
                 keyword={keyword}
                 loading={loading}
                 onFilterChange={setTaskFilter}
+                onOpenAddTask={() => void handleOpenAddTask()}
+                onOpenEditTask={(item) => void handleOpenEditTask(item)}
                 onToggleTask={handleToggleTask}
                 onUpdateSchedule={handleUpdateSchedule}
+                onUpdatePriority={handleUpdatePriority}
+                onUpdateStatus={handleUpdateStatus}
                 onLocateTask={(noteId, taskId) => {
                   void ipc.openNote({ noteId, highlightTaskId: taskId });
                 }}

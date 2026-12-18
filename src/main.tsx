@@ -4,6 +4,7 @@ import "./styles/app.css";
 import { MainApp } from "./features/main/MainApp";
 import { StickyNoteApp } from "./features/notes/StickyNoteApp";
 import { ReminderWindowApp } from "./features/overlay/ReminderWindowApp";
+import { TaskEditorWindowApp } from "./features/overlay/TaskEditorWindowApp";
 import { ToastWindowApp } from "./features/overlay/ToastWindowApp";
 
 const params = new URLSearchParams(window.location.search);
@@ -23,6 +24,8 @@ function RootRouter() {
       return <ToastWindowApp />;
     case "reminder":
       return <ReminderWindowApp />;
+    case "task-editor":
+      return <TaskEditorWindowApp />;
     default:
       return <MainApp />;
   }

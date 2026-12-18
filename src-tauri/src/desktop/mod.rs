@@ -2,8 +2,8 @@ use crate::db::{repo, DbWorker};
 use crate::domain::{
     clamp_window_opacity, format_note_for_export, local_today_string, sanitize_export_filename,
     AppError, ExportResult, NoteChangedEvent, NoteColor, NoteDetail, NoteKind, ReminderAlertItem,
-    UndoToastPayload, COLLAPSED_WINDOW_HEIGHT, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH,
-    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WINDOW_STAGGER_PX,
+    TaskEditorContext, UndoToastPayload, COLLAPSED_WINDOW_HEIGHT, DEFAULT_WINDOW_HEIGHT,
+    DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WINDOW_STAGGER_PX,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -24,6 +24,7 @@ pub struct AppState {
     pub opening_notes: Mutex<HashSet<String>>,
     pub pending_alerts: Mutex<Vec<ReminderAlertItem>>,
     pub pending_undo: Mutex<Option<UndoToastPayload>>,
+    pub pending_task_editor: Mutex<Option<TaskEditorContext>>,
     pub is_quitting: AtomicBool,
     pub stagger_counter: AtomicUsize,
     pub reminder_notify: Arc<Notify>,
@@ -37,6 +38,7 @@ impl AppState {
             opening_notes: Mutex::new(HashSet::new()),
             pending_alerts: Mutex::new(Vec::new()),
             pending_undo: Mutex::new(None),
+            pending_task_editor: Mutex::new(None),
             is_quitting: AtomicBool::new(false),
             stagger_counter: AtomicUsize::new(0),
             reminder_notify: Arc::new(Notify::new()),
@@ -731,11 +733,17 @@ pub fn deliver_reminders(app: &AppHandle, items: Vec<ReminderAlertItem>, force_i
         match perm {
             Ok(PermissionState::Granted) => {
                 let item = &prepared_items[0];
+                let remark = item.task_remark.trim();
+                let body = if remark.is_empty() {
+                    item.task_title.clone()
+                } else {
+                    format!("{}\n备注：{}", item.task_title, remark)
+                };
                 let _ = app
                     .notification()
                     .builder()
                     .title(format!("待办提醒 · {}", item.note_title))
-                    .body(&item.task_title)
+                    .body(&body)
                     .show();
             }
             _ => {
@@ -766,13 +774,48 @@ pub fn show_reminder_window(app: &AppHandle, new_items: Vec<ReminderAlertItem>) 
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let has_fallback = all_items.iter().any(|a| a.fallback_reason.is_some());
-        let w = 380.0;
+        let w = 400.0;
+        let estimate_lines = |text: &str, chars_per_line: usize| -> usize {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return 0;
+            }
+            trimmed
+                .lines()
+                .map(|line| {
+                    let count = line.chars().count().max(1);
+                    count.div_ceil(chars_per_line)
+                })
+                .sum()
+        };
         let h = if all_items.len() > 1 {
-            280.0
-        } else if has_fallback {
-            224.0
+            let content_h: usize = all_items
+                .iter()
+                .map(|item| {
+                    let title_lines = estimate_lines(&item.task_title, 18).max(1);
+                    let remark_lines = estimate_lines(&item.task_remark, 22);
+                    let remark_block = if remark_lines > 0 {
+                        18 + remark_lines * 18
+                    } else {
+                        0
+                    };
+                    56 + title_lines * 20 + remark_block
+                })
+                .sum();
+            let base = 112.0 + if has_fallback { 28.0 } else { 0.0 };
+            (base + content_h as f64).clamp(280.0, 440.0)
+        } else if let Some(item) = all_items.first() {
+            let title_lines = estimate_lines(&item.task_title, 22).max(1);
+            let remark_lines = estimate_lines(&item.task_remark, 24);
+            let remark_block = if remark_lines > 0 {
+                26 + remark_lines * 19
+            } else {
+                0
+            };
+            let base = 152.0 + if has_fallback { 28.0 } else { 0.0 };
+            (base + (title_lines * 22 + remark_block) as f64).clamp(206.0, 400.0)
         } else {
-            196.0
+            206.0
         };
 
         let area = get_active_monitor_logical(&app_handle);
@@ -810,6 +853,67 @@ pub fn show_reminder_window(app: &AppHandle, new_items: Vec<ReminderAlertItem>) 
             let _ = win.emit("reminder-alerts", &all_items);
         }
     });
+}
+
+/// Open or focus the independent floating Task Editor window (create or edit a task).
+pub fn open_task_editor_window(
+    app: &AppHandle,
+    context: TaskEditorContext,
+) -> Result<(), AppError> {
+    let state = app.state::<AppState>();
+    if state.is_quitting.load(Ordering::SeqCst) {
+        return Err(AppError::Forbidden("应用正在退出，无法打开待办窗口".into()));
+    }
+
+    {
+        let mut guard = state.pending_task_editor.lock().unwrap();
+        *guard = Some(context.clone());
+    }
+
+    let area = get_active_monitor_logical(app);
+    let w = 440.0_f64.min((area.width - 32.0).max(320.0));
+    let h = 588.0_f64.min((area.height - 64.0).max(420.0));
+    let x = area.x + ((area.width - w) / 2.0).max(16.0);
+    let y = area.y + ((area.height - h) / 2.6).max(32.0);
+    let title = if context.mode == "edit" {
+        "编辑待办"
+    } else {
+        "添加待办"
+    };
+
+    if let Some(win) = app.get_webview_window("task-editor") {
+        let _ = win.set_title(title);
+        let _ = win.set_size(Size::Logical(LogicalSize::new(w, h)));
+        let _ = win.set_position(Position::Logical(LogicalPosition::new(x, y)));
+        let _ = win.set_always_on_top(true);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.emit("task-editor-context", &context);
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "task-editor",
+        WebviewUrl::App("index.html?window=task-editor".into()),
+    )
+    .title(title)
+    .decorations(false)
+    .transparent(true)
+    .shadow(true)
+    .resizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .inner_size(w, h)
+    .position(x, y)
+    .visible(true)
+    .build()
+    .map_err(|e| AppError::Storage(format!("Failed to open task editor window: {e}")))?;
+
+    let _ = win.set_focus();
+    let _ = win.emit("task-editor-context", &context);
+    Ok(())
 }
 
 /// Export a single note to UTF-8 `.txt` via native save dialog.

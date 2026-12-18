@@ -5,14 +5,15 @@ use crate::db::repo::{
 use crate::desktop::{
     broadcast_note_changed, coordinate_quit, export_note_to_file, move_note_to_primary_screen,
     note_id_from_label, note_window_label, open_draft_note_window, open_main_window,
-    open_note_window, request_window_flush, resolve_window_flush, show_undo_toast, AppState,
+    open_note_window, open_task_editor_window, request_window_flush, resolve_window_flush,
+    show_undo_toast, AppState,
 };
 use crate::domain::{
     clamp_window_opacity, local_today_string, now_utc_ms, parse_local_reminder_to_utc_ms, AppError,
     AppSettings, ExportResult, IpcErrorPayload, NoteColor, NoteDetail, NoteKind, NoteListResult,
-    NotePartition, ReminderAlertItem, RestoreMode, TaskFilter, TaskListResult, UndoToastPayload,
-    WindowState, COLLAPSED_WINDOW_HEIGHT, DEFAULT_WINDOW_OPACITY, MIN_WINDOW_HEIGHT,
-    MIN_WINDOW_WIDTH,
+    NotePartition, ReminderAlertItem, RestoreMode, TaskEditorContext, TaskFilter, TaskListResult,
+    UndoToastPayload, WindowState, COLLAPSED_WINDOW_HEIGHT, DEFAULT_WINDOW_OPACITY,
+    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, State, WebviewWindow};
@@ -739,6 +740,34 @@ pub async fn dismiss_undo_toast(app: AppHandle, state: State<'_, AppState>) -> C
     }
     if let Some(win) = app.get_webview_window("toast") {
         let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_task_editor(
+    app: AppHandle,
+    context: TaskEditorContext,
+) -> CmdResult<()> {
+    open_task_editor_window(&app, context).map_err(err_map)
+}
+
+#[tauri::command]
+pub async fn get_task_editor_context(
+    state: State<'_, AppState>,
+) -> CmdResult<Option<TaskEditorContext>> {
+    let guard = state.pending_task_editor.lock().unwrap();
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+pub async fn close_task_editor(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    {
+        let mut guard = state.pending_task_editor.lock().unwrap();
+        *guard = None;
+    }
+    if let Some(win) = app.get_webview_window("task-editor") {
+        let _ = win.destroy();
     }
     Ok(())
 }

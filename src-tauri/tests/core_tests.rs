@@ -4,7 +4,7 @@ use qingqian_note_lib::db::repo::{
 };
 use qingqian_note_lib::domain::{
     format_note_for_export, sanitize_export_filename, AppError, NoteColor, NoteKind,
-    NotePartition, ReminderAlertItem, RestoreMode, TaskFilter,
+    NotePartition, ReminderAlertItem, RestoreMode, TaskFilter, TaskPriority, TaskStatus,
 };
 use qingqian_note_lib::reminders::{
     process_due_reminders_once, Clock, DeliveryOutcome, NotificationSink,
@@ -111,10 +111,10 @@ fn test_t01_checklist_creation_and_empty_draft_rejection() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: None, title: "第一项".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: None, title: "   ".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: None, title: "第二项".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: None, title: "第三项".into(), due_date: None, remind_at: None },
+                NewTaskInput { id: None, title: "第一项".into(), ..Default::default() },
+                NewTaskInput { id: None, title: "   ".into(), ..Default::default() },
+                NewTaskInput { id: None, title: "第二项".into(), ..Default::default() },
+                NewTaskInput { id: None, title: "第三项".into(), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -146,9 +146,9 @@ fn test_t02_reorder_complete_and_uncomplete_restores_position() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: Some("t1".into()), title: "A".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: Some("t2".into()), title: "B".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: Some("t3".into()), title: "C".into(), due_date: None, remind_at: None },
+                NewTaskInput { id: Some("t1".into()), title: "A".into(), ..Default::default() },
+                NewTaskInput { id: Some("t2".into()), title: "B".into(), ..Default::default() },
+                NewTaskInput { id: Some("t3".into()), title: "C".into(), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -220,8 +220,8 @@ fn test_t03_t04_due_date_aggregation_and_midnight_rollover() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: Some("yest".into()), title: "昨天任务".into(), due_date: Some("2026-12-17".into()), remind_at: None },
-                NewTaskInput { id: Some("tod".into()), title: "今天任务".into(), due_date: Some("2026-12-18".into()), remind_at: None },
+                NewTaskInput { id: Some("yest".into()), title: "昨天任务".into(), due_date: Some("2026-12-17".into()), ..Default::default() },
+                NewTaskInput { id: Some("tod".into()), title: "今天任务".into(), due_date: Some("2026-12-18".into()), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -239,8 +239,8 @@ fn test_t03_t04_due_date_aggregation_and_midnight_rollover() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: Some("tom".into()), title: "明天任务".into(), due_date: Some("2026-12-19".into()), remind_at: None },
-                NewTaskInput { id: Some("none".into()), title: "无日期任务".into(), due_date: None, remind_at: None },
+                NewTaskInput { id: Some("tom".into()), title: "明天任务".into(), due_date: Some("2026-12-19".into()), ..Default::default() },
+                NewTaskInput { id: Some("none".into()), title: "无日期任务".into(), ..Default::default() },
             ]),
             window_state: Some(WindowStatePatch {
                 is_open: Some(false),
@@ -297,8 +297,8 @@ fn test_t05_t06_reminders_fire_once_cancel_and_missed_dedup() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: Some("r1".into()), title: "准点提醒".into(), due_date: None, remind_at: Some(10_000) },
-                NewTaskInput { id: Some("r2".into()), title: "提前完成".into(), due_date: None, remind_at: Some(10_000) },
+                NewTaskInput { id: Some("r1".into()), title: "准点提醒".into(), remind_at: Some(10_000), ..Default::default() },
+                NewTaskInput { id: Some("r2".into()), title: "提前完成".into(), remind_at: Some(10_000), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -364,8 +364,8 @@ fn test_t07_trash_restore_and_export_format() {
             body: None,
             color: Some(NoteColor::Green),
             tasks: Some(vec![
-                NewTaskInput { id: Some("a".into()), title: "待完成项".into(), due_date: Some("2026-12-18".into()), remind_at: Some(99_999) },
-                NewTaskInput { id: Some("b".into()), title: "已完成项".into(), due_date: None, remind_at: None },
+                NewTaskInput { id: Some("a".into()), title: "待完成项".into(), due_date: Some("2026-12-18".into()), remind_at: Some(99_999), ..Default::default() },
+                NewTaskInput { id: Some("b".into()), title: "已完成项".into(), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -422,8 +422,8 @@ fn test_t08_duplicate_titles_and_delete_last_task() {
             body: None,
             color: None,
             tasks: Some(vec![
-                NewTaskInput { id: Some("dup1".into()), title: "核对报价".into(), due_date: None, remind_at: None },
-                NewTaskInput { id: Some("dup2".into()), title: "核对报价".into(), due_date: None, remind_at: None },
+                NewTaskInput { id: Some("dup1".into()), title: "核对报价".into(), ..Default::default() },
+                NewTaskInput { id: Some("dup2".into()), title: "核对报价".into(), ..Default::default() },
             ]),
             window_state: None,
         },
@@ -644,4 +644,223 @@ fn test_window_opacity_persistence_and_settings_default() {
     assert_eq!(ws2.opacity, 0.45);
     let reloaded = repo::get_note(&conn, &created.note.id).unwrap();
     assert_eq!(reloaded.window_state.opacity, 0.45);
+}
+
+#[test]
+fn test_task_remark_and_priority_crud_search_sort_export() {
+    let dir = tempdir().unwrap();
+    let mut conn = open_and_migrate(&dir.path().join("priority_remark.sqlite3")).unwrap();
+
+    let created = repo::create_note(
+        &mut conn,
+        CreateNoteInput {
+            id: None,
+            kind: NoteKind::Checklist,
+            name: Some("需求跟进".into()),
+            body: None,
+            color: Some(NoteColor::Blue),
+            tasks: Some(vec![
+                NewTaskInput {
+                    id: Some("p-low".into()),
+                    title: "整理会议纪要".into(),
+                    remark: Some("  补充参会人名单  ".into()),
+                    priority: Some(TaskPriority::Low),
+                    due_date: Some("2026-12-18".into()),
+                    ..Default::default()
+                },
+                NewTaskInput {
+                    id: Some("p-high".into()),
+                    title: "提交上线审批".into(),
+                    remark: Some("联系运维确认回滚方案\n附带压测报告".into()),
+                    priority: Some(TaskPriority::High),
+                    due_date: Some("2026-12-18".into()),
+                    ..Default::default()
+                },
+                NewTaskInput {
+                    id: Some("p-none".into()),
+                    title: "同步进度".into(),
+                    due_date: Some("2026-12-18".into()),
+                    ..Default::default()
+                },
+            ]),
+            window_state: None,
+        },
+        1000,
+    )
+    .unwrap();
+
+    // Verify stored remark (trimmed) and priority defaults
+    let low_task = created.tasks.iter().find(|t| t.id == "p-low").unwrap();
+    assert_eq!(low_task.remark, "补充参会人名单");
+    assert_eq!(low_task.priority, TaskPriority::Low);
+
+    let none_task = created.tasks.iter().find(|t| t.id == "p-none").unwrap();
+    assert_eq!(none_task.remark, "");
+    assert_eq!(none_task.priority, TaskPriority::None);
+
+    // Patch remark and priority
+    let patched = repo::patch_task(
+        &mut conn,
+        PatchTaskInput {
+            task_id: "p-none".into(),
+            expected_revision: none_task.revision,
+            remark: Some("发邮件给产品经理".into()),
+            priority: Some(TaskPriority::Medium),
+            ..Default::default()
+        },
+        2000,
+    )
+    .unwrap();
+    assert_eq!(patched.task.remark, "发邮件给产品经理");
+    assert_eq!(patched.task.priority, TaskPriority::Medium);
+
+    // Same due date tasks in Today list are sorted by priority DESC (High -> Medium -> Low)
+    let today_res =
+        repo::list_tasks(&conn, TaskFilter::Today, None, "2026-12-18", None, None).unwrap();
+    assert_eq!(
+        today_res.items.iter().map(|i| i.task.id.as_str()).collect::<Vec<_>>(),
+        vec!["p-high", "p-none", "p-low"]
+    );
+
+    // Search matches task remark in both list_tasks and list_notes
+    let search_tasks =
+        repo::list_tasks(&conn, TaskFilter::Incomplete, Some("压测报告"), "2026-12-18", None, None)
+            .unwrap();
+    assert_eq!(search_tasks.total, 1);
+    assert_eq!(search_tasks.items[0].task.id, "p-high");
+
+    let search_notes =
+        repo::list_notes(&conn, NotePartition::All, Some("产品经理"), None, None).unwrap();
+    assert_eq!(search_notes.total, 1);
+    assert_eq!(search_notes.items[0].preview_tasks[0].priority, TaskPriority::Low);
+
+    // Export includes priority tag and indented multiline remark
+    let detail = repo::get_note(&conn, &created.note.id).unwrap();
+    let exported = format_note_for_export(&detail);
+    assert!(exported.contains("[ ] [高] 提交上线审批 (截止: 2026-12-18)"));
+    assert!(exported.contains("    备注: 联系运维确认回滚方案\n    附带压测报告"));
+    assert!(exported.contains("[ ] [中] 同步进度 (截止: 2026-12-18)"));
+
+    // Clearing remark works
+    let cleared = repo::patch_task(
+        &mut conn,
+        PatchTaskInput {
+            task_id: "p-none".into(),
+            expected_revision: patched.task.revision,
+            remark: Some("   ".into()),
+            priority: Some(TaskPriority::None),
+            ..Default::default()
+        },
+        3000,
+    )
+    .unwrap();
+    assert_eq!(cleared.task.remark, "");
+    assert_eq!(cleared.task.priority, TaskPriority::None);
+}
+
+#[test]
+fn test_task_status_in_progress_lifecycle_filter_and_export() {
+    let dir = tempdir().unwrap();
+    let mut conn = open_and_migrate(&dir.path().join("status.sqlite3")).unwrap();
+
+    let created = repo::create_note(
+        &mut conn,
+        CreateNoteInput {
+            id: None,
+            kind: NoteKind::Checklist,
+            name: Some("状态流转测试".into()),
+            body: None,
+            color: Some(NoteColor::Yellow),
+            tasks: Some(vec![
+                NewTaskInput {
+                    id: Some("s-1".into()),
+                    title: "开发接口".into(),
+                    due_date: Some("2026-12-18".into()),
+                    remind_at: Some(50_000),
+                    ..Default::default()
+                },
+                NewTaskInput {
+                    id: Some("s-2".into()),
+                    title: "编写文档".into(),
+                    status: Some(TaskStatus::InProgress),
+                    due_date: Some("2026-12-19".into()),
+                    ..Default::default()
+                },
+            ]),
+            window_state: None,
+        },
+        1000,
+    )
+    .unwrap();
+
+    assert_eq!(created.progress.total, 2);
+    assert_eq!(created.progress.in_progress, 1);
+    assert_eq!(created.progress.completed, 0);
+
+    // Move s-1 to in_progress -> keeps reminder & completed_at stays None
+    let s1 = created.tasks.iter().find(|t| t.id == "s-1").unwrap();
+    assert_eq!(s1.status, TaskStatus::Todo);
+    let moved_in_progress = repo::patch_task(
+        &mut conn,
+        PatchTaskInput {
+            task_id: "s-1".into(),
+            expected_revision: s1.revision,
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        2000,
+    )
+    .unwrap();
+    assert_eq!(moved_in_progress.task.status, TaskStatus::InProgress);
+    assert!(moved_in_progress.task.completed_at.is_none());
+    assert_eq!(moved_in_progress.task.remind_at, Some(50_000));
+    assert_eq!(moved_in_progress.progress.in_progress, 2);
+
+    // TaskFilter::InProgress lists both in-progress tasks
+    let ip_res =
+        repo::list_tasks(&conn, TaskFilter::InProgress, None, "2026-12-18", None, None).unwrap();
+    assert_eq!(ip_res.total, 2);
+    assert_eq!(ip_res.counts.in_progress, 2);
+    assert_eq!(ip_res.counts.incomplete, 2);
+
+    // Export marks in-progress tasks with [-]
+    let detail = repo::get_note(&conn, &created.note.id).unwrap();
+    let exported = format_note_for_export(&detail);
+    assert!(exported.contains("[-] 开发接口 (截止: 2026-12-18)"));
+    assert!(exported.contains("[-] 编写文档 (截止: 2026-12-19)"));
+
+    // Move s-1 to completed -> sets completed_at & cancels reminder
+    let completed = repo::patch_task(
+        &mut conn,
+        PatchTaskInput {
+            task_id: "s-1".into(),
+            expected_revision: moved_in_progress.task.revision,
+            status: Some(TaskStatus::Completed),
+            ..Default::default()
+        },
+        3000,
+    )
+    .unwrap();
+    assert_eq!(completed.task.status, TaskStatus::Completed);
+    assert!(completed.task.completed_at.is_some());
+    assert!(completed.task.remind_at.is_none());
+    assert_eq!(completed.progress.in_progress, 1);
+    assert_eq!(completed.progress.completed, 1);
+
+    // Move s-1 from completed directly back to in_progress -> clears completed_at
+    let resumed = repo::patch_task(
+        &mut conn,
+        PatchTaskInput {
+            task_id: "s-1".into(),
+            expected_revision: completed.task.revision,
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        4000,
+    )
+    .unwrap();
+    assert_eq!(resumed.task.status, TaskStatus::InProgress);
+    assert!(resumed.task.completed_at.is_none());
+    assert_eq!(resumed.progress.in_progress, 2);
+    assert_eq!(resumed.progress.completed, 0);
 }

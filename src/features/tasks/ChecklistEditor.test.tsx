@@ -1,6 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { getLocalToday } from "../../lib/date";
 import { ChecklistEditor } from "./ChecklistEditor";
 import type { Task } from "../../types/note";
 
@@ -9,6 +8,9 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     id: "t-1",
     noteId: "n-1",
     title: "核对报价",
+    remark: "",
+    priority: "none",
+    status: "todo",
     position: 1000,
     createdAt: 1000,
     completedAt: null,
@@ -20,20 +22,25 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   };
 }
 
-describe("ChecklistEditor (PRD 4.1)", () => {
-  it("guards Enter during Chinese IME composition and submits on confirmed Enter", async () => {
-    const onAddTasks = vi.fn().mockResolvedValue(undefined);
+describe("ChecklistEditor", () => {
+  it("opens the dedicated Task Editor popup when clicking Add Task or Edit Details", () => {
+    const onOpenAddTask = vi.fn();
+    const onOpenEditTask = vi.fn();
+    const task = makeTask({ id: "t-1", title: "核对报价", remark: "确认含税价格" });
+
     render(
       <ChecklistEditor
-        name=""
-        tasks={[]}
-        isDraft
-        defaultDueDate={null}
+        name="发布清单"
+        tasks={[task]}
+        isDraft={false}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={onAddTasks}
+        onOpenAddTask={onOpenAddTask}
+        onOpenEditTask={onOpenEditTask}
         onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
@@ -41,37 +48,55 @@ describe("ChecklistEditor (PRD 4.1)", () => {
       />,
     );
 
-    const input = screen.getByLabelText("添加待办");
-    fireEvent.compositionStart(input);
-    fireEvent.change(input, { target: { value: "hedui" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(onAddTasks).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /添加待办/ }));
+    expect(onOpenAddTask).toHaveBeenCalledTimes(1);
 
-    fireEvent.compositionEnd(input);
-    fireEvent.change(input, { target: { value: "核对报价" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    // Remark is collapsed by default; expanding shows remark and clicking opens Edit Details
+    expect(screen.queryByText("确认含税价格")).not.toBeInTheDocument();
+    const expandBtn = screen.getByRole("button", { name: "展开备注：核对报价" });
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(expandBtn);
 
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenCalledWith([
-        { title: "核对报价", dueDate: getLocalToday() },
-      ]);
-    });
+    expect(screen.getByRole("button", { name: "收起备注：核对报价" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    fireEvent.click(screen.getByText("确认含税价格"));
+    expect(onOpenEditTask).toHaveBeenCalledWith(task);
+
+    // Collapsing hides the remark again
+    fireEvent.click(screen.getByRole("button", { name: "收起备注：核对报价" }));
+    expect(screen.queryByText("确认含税价格")).not.toBeInTheDocument();
+
+    // Opening more menu -> 编辑详情 also triggers onOpenEditTask
+    fireEvent.click(screen.getByLabelText("更多任务操作：核对报价"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑详情" }));
+    expect(onOpenEditTask).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps defaulting subsequent tasks and inline-inserted tasks to today, while allowing explicit clear", async () => {
-    const onAddTasks = vi.fn().mockResolvedValue(undefined);
-    const today = getLocalToday();
+  it("supports expanding and collapsing remarks on completed tasks", () => {
+    const onOpenEditTask = vi.fn();
+    const completedWithRemark = makeTask({
+      id: "t-done",
+      title: "归档合同",
+      remark: "已上传至共享网盘",
+      status: "completed",
+      completedAt: 5000,
+    });
+
     render(
       <ChecklistEditor
-        name="清单"
-        tasks={[makeTask({ id: "t-1", title: "已有任务" })]}
+        name="发布清单"
+        tasks={[completedWithRemark]}
         isDraft={false}
-        defaultDueDate={null}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={onAddTasks}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={onOpenEditTask}
         onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
@@ -79,78 +104,15 @@ describe("ChecklistEditor (PRD 4.1)", () => {
       />,
     );
 
-    // 1. First new task defaults to today
-    const input = screen.getByLabelText("添加待办");
-    fireEvent.change(input, { target: { value: "任务A" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenNthCalledWith(1, [{ title: "任务A", dueDate: today }]);
-    });
+    fireEvent.click(screen.getByRole("button", { name: /^已完成\s*1$/ }));
+    expect(screen.queryByText("已上传至共享网盘")).not.toBeInTheDocument();
 
-    // 2. Second new task still defaults to today
-    fireEvent.change(input, { target: { value: "任务B" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenNthCalledWith(2, [{ title: "任务B", dueDate: today }]);
-    });
+    fireEvent.click(screen.getByRole("button", { name: "展开备注：归档合同" }));
+    fireEvent.click(screen.getByText("已上传至共享网盘"));
+    expect(onOpenEditTask).toHaveBeenCalledWith(completedWithRemark);
 
-    // 3. Clearing date explicitly submits dueDate: null, then resets back to today
-    fireEvent.change(input, { target: { value: "无日期任务" } });
-    fireEvent.click(screen.getByLabelText("新任务日期与提醒"));
-    fireEvent.click(screen.getByRole("button", { name: "清除" }));
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenNthCalledWith(3, [{ title: "无日期任务", dueDate: null }]);
-    });
-
-    // 4. Inline insert below existing task also defaults to today
-    const existingInput = screen.getByLabelText("编辑任务：已有任务");
-    fireEvent.keyDown(existingInput, { key: "Enter" });
-    const inlineInput = screen.getByPlaceholderText("输入新待办，回车继续...");
-    fireEvent.change(inlineInput, { target: { value: "插入任务" } });
-    fireEvent.keyDown(inlineInput, { key: "Enter" });
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenNthCalledWith(
-        4,
-        [expect.objectContaining({ title: "插入任务", dueDate: today })],
-        "t-1",
-      );
-    });
-  });
-
-  it("splits multi-line paste in empty row into multiple ordered non-empty tasks (T01)", async () => {
-    const onAddTasks = vi.fn().mockResolvedValue(undefined);
-    render(
-      <ChecklistEditor
-        name="清单"
-        tasks={[]}
-        isDraft={false}
-        defaultDueDate="2026-12-18"
-        highlightTaskId={null}
-        onNameChange={vi.fn()}
-        onNameBlur={vi.fn()}
-        onAddTasks={onAddTasks}
-        onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
-        onToggleTask={vi.fn().mockResolvedValue(undefined)}
-        onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
-        onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
-        onDeleteTask={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-
-    const input = screen.getByLabelText("添加待办");
-    fireEvent.paste(input, {
-      clipboardData: {
-        getData: () => "发给客户\n\n  \n安排评审\n",
-      },
-    });
-
-    await waitFor(() => {
-      expect(onAddTasks).toHaveBeenCalledWith([
-        { title: "发给客户", dueDate: "2026-12-18" },
-        { title: "安排评审", dueDate: "2026-12-18" },
-      ]);
-    });
+    fireEvent.click(screen.getByRole("button", { name: "收起备注：归档合同" }));
+    expect(screen.queryByText("已上传至共享网盘")).not.toBeInTheDocument();
   });
 
   it("restores original text when clearing an existing task and blurring", () => {
@@ -160,12 +122,14 @@ describe("ChecklistEditor (PRD 4.1)", () => {
         name="清单"
         tasks={[makeTask()]}
         isDraft={false}
-        defaultDueDate={null}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={vi.fn().mockResolvedValue(undefined)}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
         onUpdateTaskTitle={onUpdateTaskTitle}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
@@ -191,12 +155,14 @@ describe("ChecklistEditor (PRD 4.1)", () => {
         name="清单"
         tasks={[t1, t2]}
         isDraft={false}
-        defaultDueDate={null}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={vi.fn().mockResolvedValue(undefined)}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
         onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={onReorderIncomplete}
@@ -204,7 +170,6 @@ describe("ChecklistEditor (PRD 4.1)", () => {
       />,
     );
 
-    // Mock bounding rects for the two task card elements
     const card1 = screen.getByLabelText("编辑任务：第一项").closest("div")!;
     const card2 = screen.getByLabelText("编辑任务：第二项").closest("div")!;
     vi.spyOn(card1, "getBoundingClientRect").mockReturnValue({
@@ -238,47 +203,23 @@ describe("ChecklistEditor (PRD 4.1)", () => {
     expect(onReorderIncomplete).toHaveBeenCalledWith(["t-2", "t-1"]);
   });
 
-  it("renders symmetrical Incomplete and Completed group headers with counts", () => {
+  it("places add-task trigger above incomplete and completed sections", () => {
     const t1 = makeTask({ id: "t-1", title: "待办项" });
-    const t2 = makeTask({ id: "t-2", title: "已完成项", completedAt: 5000 });
-
-    render(
-      <ChecklistEditor
-        name="清单"
-        tasks={[t1, t2]}
-        isDraft={false}
-        defaultDueDate={null}
-        highlightTaskId={null}
-        onNameChange={vi.fn()}
-        onNameBlur={vi.fn()}
-        onAddTasks={vi.fn().mockResolvedValue(undefined)}
-        onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
-        onToggleTask={vi.fn().mockResolvedValue(undefined)}
-        onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
-        onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
-        onDeleteTask={vi.fn().mockResolvedValue(undefined)}
-      />,
-    );
-
-    expect(screen.getByText("未完成")).toBeInTheDocument();
-    expect(screen.getByText("已完成")).toBeInTheDocument();
-  });
-
-  it("places add-task composer above incomplete and completed sections", () => {
-    const t1 = makeTask({ id: "t-1", title: "待办项" });
-    const t2 = makeTask({ id: "t-2", title: "已完成项", completedAt: 5000 });
+    const t2 = makeTask({ id: "t-2", title: "已完成项", status: "completed", completedAt: 5000 });
 
     const { rerender } = render(
       <ChecklistEditor
         name="清单"
         tasks={[t1, t2]}
         isDraft={false}
-        defaultDueDate={null}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={vi.fn().mockResolvedValue(undefined)}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
         onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
@@ -286,10 +227,10 @@ describe("ChecklistEditor (PRD 4.1)", () => {
       />,
     );
 
-    const composer = screen.getByLabelText("添加待办");
+    const addTrigger = screen.getByRole("button", { name: /添加待办/ });
     const incompleteHeading = screen.getByText("未完成");
     expect(
-      composer.compareDocumentPosition(incompleteHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      addTrigger.compareDocumentPosition(incompleteHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     rerender(
@@ -297,12 +238,14 @@ describe("ChecklistEditor (PRD 4.1)", () => {
         name="清单"
         tasks={[t2]}
         isDraft={false}
-        defaultDueDate={null}
         highlightTaskId={null}
         onNameChange={vi.fn()}
         onNameBlur={vi.fn()}
-        onAddTasks={vi.fn().mockResolvedValue(undefined)}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
         onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
         onToggleTask={vi.fn().mockResolvedValue(undefined)}
         onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
         onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
@@ -310,8 +253,77 @@ describe("ChecklistEditor (PRD 4.1)", () => {
       />,
     );
 
-    expect(screen.getByLabelText("添加待办")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /添加待办/ })).toBeInTheDocument();
     expect(screen.getByText("全部待办已完成")).toBeInTheDocument();
     expect(screen.queryByText("未完成")).not.toBeInTheDocument();
+  });
+
+  it("allows changing priority and switching task status within the unified Incomplete + Completed groups", async () => {
+    const onUpdateTaskStatus = vi.fn().mockResolvedValue(undefined);
+    const onUpdateTaskPriority = vi.fn().mockResolvedValue(undefined);
+    const todoTask = makeTask({
+      id: "t-1",
+      title: "待开始任务",
+      status: "todo",
+      priority: "medium",
+      position: 1000,
+    });
+    const inProgressTask = makeTask({
+      id: "t-2",
+      title: "正在开发任务",
+      status: "in_progress",
+      position: 2000,
+    });
+    const completedTask = makeTask({
+      id: "t-3",
+      title: "已完成任务",
+      status: "completed",
+      completedAt: 5000,
+      position: 3000,
+    });
+
+    render(
+      <ChecklistEditor
+        name="迭代清单"
+        tasks={[todoTask, inProgressTask, completedTask]}
+        isDraft={false}
+        highlightTaskId={null}
+        onNameChange={vi.fn()}
+        onNameBlur={vi.fn()}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
+        onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={onUpdateTaskPriority}
+        onUpdateTaskStatus={onUpdateTaskStatus}
+        onToggleTask={vi.fn().mockResolvedValue(undefined)}
+        onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
+        onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
+        onDeleteTask={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    // Unified 2-group layout: 未完成 (with 进行中 count badge) + 已完成
+    expect(screen.getByRole("button", { name: /未完成\s*2.*1 进行中/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^已完成\s*1$/ })).toBeInTheDocument();
+
+    // Priority switch
+    fireEvent.click(screen.getByLabelText("设置优先级：待开始任务"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "高优先级" }));
+    await waitFor(() => {
+      expect(onUpdateTaskPriority).toHaveBeenCalledWith(todoTask, "high");
+    });
+
+    // 1-click start on todo task
+    fireEvent.click(screen.getByLabelText("设为进行中：待开始任务"));
+    await waitFor(() => {
+      expect(onUpdateTaskStatus).toHaveBeenCalledWith(todoTask, "in_progress");
+    });
+
+    // Switch status via status pill on in-progress task
+    fireEvent.click(screen.getByLabelText("切换状态：正在开发任务"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "已完成" }));
+    await waitFor(() => {
+      expect(onUpdateTaskStatus).toHaveBeenCalledWith(inProgressTask, "completed");
+    });
   });
 });

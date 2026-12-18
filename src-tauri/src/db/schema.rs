@@ -2,7 +2,7 @@ use crate::domain::AppError;
 use rusqlite::Connection;
 use std::path::Path;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 2;
+pub const CURRENT_SCHEMA_VERSION: i32 = 4;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS notes (
@@ -60,6 +60,16 @@ const MIGRATION_V2: &str = r#"
 ALTER TABLE window_state ADD COLUMN opacity REAL NOT NULL DEFAULT 1.0;
 "#;
 
+const MIGRATION_V3: &str = r#"
+ALTER TABLE tasks ADD COLUMN remark TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'none' CHECK (priority IN ('none', 'low', 'medium', 'high'));
+"#;
+
+const MIGRATION_V4: &str = r#"
+ALTER TABLE tasks ADD COLUMN status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in_progress', 'completed'));
+UPDATE tasks SET status = 'completed' WHERE completed_at IS NOT NULL;
+"#;
+
 pub fn configure_connection(conn: &Connection) -> Result<(), AppError> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -104,6 +114,12 @@ pub fn migrate(conn: &mut Connection, db_path: Option<&Path>) -> Result<(), AppE
         }
         if user_version < 2 {
             tx.execute_batch(MIGRATION_V2)?;
+        }
+        if user_version < 3 {
+            tx.execute_batch(MIGRATION_V3)?;
+        }
+        if user_version < 4 {
+            tx.execute_batch(MIGRATION_V4)?;
         }
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;

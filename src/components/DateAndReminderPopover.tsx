@@ -1,11 +1,9 @@
-import { useEffect, useState, type WheelEvent } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   BellRing,
   CalendarDays,
   ChevronLeft,
-  Minus,
-  Plus,
   Trash2,
   X,
 } from "lucide-react";
@@ -149,26 +147,6 @@ export function DateAndReminderPopover({
     setHour(h);
     setMinute(m);
     void validateAndCommit(ymd, true, h, m);
-  };
-
-  const stepHour = (delta: number) => {
-    setError(null);
-    setHour((h) => (h + delta + 24) % 24);
-  };
-
-  const stepMinute = (delta: number) => {
-    setError(null);
-    setMinute((m) => (m + delta + 60) % 60);
-  };
-
-  const handleHourWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    stepHour(e.deltaY > 0 ? 1 : -1);
-  };
-
-  const handleMinuteWheel = (e: WheelEvent) => {
-    e.preventDefault();
-    stepMinute(e.deltaY > 0 ? 5 : -5);
   };
 
   const isCustomDate =
@@ -327,107 +305,69 @@ export function DateAndReminderPopover({
               </div>
 
               {reminderEnabled ? (
-                <div className="mt-2">
-                  {/* Compact Single-Row Horizontal Time Stepper (Wheel + Click + Type) */}
-                  <div className="flex items-center justify-center gap-1.5 rounded-[8px] bg-[var(--bg-surface)] px-2 py-1.5">
-                    <div
-                      onWheel={handleHourWheel}
-                      title="滚轮或 +/- 调整小时"
-                      className="flex items-center gap-0.5"
-                    >
-                      <button
-                        type="button"
-                        aria-label="减少一小时"
-                        onClick={() => stepHour(-1)}
-                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        aria-label="小时"
-                        value={pad2(hour)}
+                <div className="mt-2 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11.5px] text-[var(--text-secondary)]">提醒时间</span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="提醒小时"
+                        value={hour}
                         onChange={(e) => {
-                          const digits = e.target.value.replace(/\D/g, "").slice(-2);
-                          const num = Number(digits);
-                          if (!Number.isNaN(num) && num >= 0 && num <= 23) {
-                            setError(null);
-                            setHour(num);
-                          }
+                          setError(null);
+                          setHour(Number(e.target.value));
                         }}
-                        className="inline-input w-8 rounded-[5px] bg-transparent text-center text-[17px] font-bold text-[var(--text-primary)] tabular-nums focus:bg-[var(--accent-soft)] focus:text-[var(--accent-primary)]"
-                      />
-                      <button
-                        type="button"
-                        aria-label="增加一小时"
-                        onClick={() => stepHour(1)}
-                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                        className="h-7 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums"
                       >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-
-                    <span className="text-[16px] font-bold text-[var(--text-muted)]">:</span>
-
-                    <div
-                      onWheel={handleMinuteWheel}
-                      title="滚轮或 +/- 调整分钟"
-                      className="flex items-center gap-0.5"
-                    >
-                      <button
-                        type="button"
-                        aria-label="减少五分钟"
-                        onClick={() => stepMinute(-5)}
-                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        aria-label="分钟"
-                        value={pad2(minute)}
+                        {Array.from({ length: 24 }, (_, h) => (
+                          <option key={h} value={h}>
+                            {pad2(h)} 时
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-[13px] font-bold text-[var(--text-muted)]">:</span>
+                      <select
+                        aria-label="提醒分钟"
+                        value={minute}
                         onChange={(e) => {
-                          const digits = e.target.value.replace(/\D/g, "").slice(-2);
-                          const num = Number(digits);
-                          if (!Number.isNaN(num) && num >= 0 && num <= 59) {
-                            setError(null);
-                            setMinute(num);
-                          }
+                          setError(null);
+                          setMinute(Number(e.target.value));
                         }}
-                        className="inline-input w-8 rounded-[5px] bg-transparent text-center text-[17px] font-bold text-[var(--text-primary)] tabular-nums focus:bg-[var(--accent-soft)] focus:text-[var(--accent-primary)]"
-                      />
-                      <button
-                        type="button"
-                        aria-label="增加五分钟"
-                        onClick={() => stepMinute(5)}
-                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                        className="h-7 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[12.5px] font-semibold text-[var(--text-primary)] tabular-nums"
                       >
-                        <Plus className="h-3 w-3" />
-                      </button>
+                        {Array.from({ length: 60 }, (_, m) => (
+                          <option key={m} value={m}>
+                            {pad2(m)} 分
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
 
-                  {/* Quick Minute Chips */}
-                  <div className="mt-1.5 grid grid-cols-4 gap-1">
-                    {[0, 15, 30, 45].map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => {
-                          setError(null);
-                          setMinute(m);
-                        }}
-                        className={`rounded-[6px] py-0.5 text-[11.5px] font-medium tabular-nums transition ${
-                          minute === m
-                            ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                            : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                        }`}
-                      >
-                        :{pad2(m)}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => applyQuickReminder(5)}
+                      className="rounded-[6px] bg-[var(--bg-surface)] py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                    >
+                      5分钟后
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => applyQuickReminder(30)}
+                      className="rounded-[6px] bg-[var(--bg-surface)] py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                    >
+                      30分钟后
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => applyQuickReminder(60)}
+                      className="rounded-[6px] bg-[var(--bg-surface)] py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                    >
+                      1小时后
+                    </button>
                   </div>
                 </div>
               ) : (

@@ -36,12 +36,15 @@ import {
   NOTE_OPACITY_PRESETS,
 } from "../../lib/theme";
 import type {
-  NewTaskInput,
   NoteColor,
   NoteDetail,
   NoteKind,
   Task,
+  TaskPriority,
+  TaskStatus,
 } from "../../types/note";
+import { getPriorityMeta } from "../../lib/priority";
+import { resolveTaskStatus } from "../../lib/status";
 import { ChecklistEditor } from "../tasks/ChecklistEditor";
 import { TextNoteEditor } from "./TextNoteEditor";
 
@@ -226,7 +229,7 @@ export function StickyNoteApp() {
     events.onNoteChanged(async (ev) => {
       if (ev.noteId !== noteId) return;
       if (ev.action === "trashed" || ev.action === "purged") return;
-      if (!persistedRef.current) return;
+      if (!persistedRef.current && ev.action !== "created") return;
       try {
         const detail = await ipc.getNote(noteId);
         // Preserve active unsaved local draft text if user is mid-typing
@@ -318,39 +321,43 @@ export function StickyNoteApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mac, handleRequestClose, saveQueue]);
 
-  // Checklist actions (immediate persistence per PRD F02)
-  const handleAddTasks = async (newTasks: NewTaskInput[], insertAfterTaskId?: string | null) => {
+  // Open dedicated Task Editor popup window for creating or editing a task
+  const handleOpenAddTask = async () => {
+    if (!isTauriRuntime()) return;
+    if (persistedRef.current && saveQueue.hasUnsavedChanges) {
+      await saveQueue.flushNow();
+    }
+    try {
+      await ipc.openTaskEditor({
+        mode: "create",
+        noteId,
+        taskId: null,
+        isDraftNote: !persistedRef.current,
+        defaultDueDate: defaultDueDate ?? getLocalToday(),
+        draftMeta: !persistedRef.current
+          ? {
+              name: nameRef.current,
+              color: colorRef.current,
+              pinned: pinnedRef.current,
+              collapsed: collapsedRef.current,
+              opacity: opacityRef.current,
+            }
+          : null,
+      });
+    } catch (err) {
+      saveQueue.setExternalError(parseIpcError(err).message);
+    }
+  };
+
+  const handleOpenEditTask = async (task: Task) => {
     if (!isTauriRuntime()) return;
     try {
-      if (!persistedRef.current) {
-        const created = await ipc.createNote({
-          id: noteId,
-          kind: "checklist",
-          name: nameRef.current,
-          color: colorRef.current,
-          tasks: newTasks,
-          windowState: {
-            isOpen: true,
-            pinned: pinnedRef.current,
-            collapsed: collapsedRef.current,
-            opacity: opacityRef.current,
-          },
-        });
-        applyNoteDetail(created, false);
-        saveQueue.markClean();
-      } else {
-        const res = await ipc.addTasks({
-          noteId,
-          expectedNoteRevision: revisionRef.current,
-          insertAfterTaskId: insertAfterTaskId ?? null,
-          tasks: newTasks,
-        });
-        revisionRef.current = res.noteRevision;
-        setRevision(res.noteRevision);
-        const detail = await ipc.getNote(noteId);
-        applyNoteDetail(detail, false);
-        saveQueue.markClean();
-      }
+      await ipc.openTaskEditor({
+        mode: "edit",
+        noteId,
+        taskId: task.id,
+        isDraftNote: false,
+      });
     } catch (err) {
       saveQueue.setExternalError(parseIpcError(err).message);
     }
@@ -363,6 +370,40 @@ export function StickyNoteApp() {
         taskId: task.id,
         expectedRevision: task.revision,
         title: newTitle,
+      });
+      revisionRef.current = res.noteRevision;
+      setRevision(res.noteRevision);
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+      saveQueue.markClean();
+    } catch (err) {
+      saveQueue.setExternalError(parseIpcError(err).message);
+    }
+  };
+
+  const handleUpdateTaskPriority = async (task: Task, priority: TaskPriority) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const res = await ipc.patchTask({
+        taskId: task.id,
+        expectedRevision: task.revision,
+        priority,
+      });
+      revisionRef.current = res.noteRevision;
+      setRevision(res.noteRevision);
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+      saveQueue.markClean();
+    } catch (err) {
+      saveQueue.setExternalError(parseIpcError(err).message);
+    }
+  };
+
+  const handleUpdateTaskStatus = async (task: Task, status: TaskStatus) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const res = await ipc.patchTask({
+        taskId: task.id,
+        expectedRevision: task.revision,
+        status,
       });
       revisionRef.current = res.noteRevision;
       setRevision(res.noteRevision);
@@ -579,9 +620,24 @@ export function StickyNoteApp() {
         ? body
         : [
             name.trim(),
-            ...tasks.map(
-              (t) => `${t.completedAt ? "[x]" : "[ ]"} ${t.title}${t.dueDate ? ` (${t.dueDate})` : ""}`,
-            ),
+            ...tasks.flatMap((t) => {
+              const status = resolveTaskStatus(t.status, t.completedAt);
+              const marker =
+                status === "completed" ? "[x]" : status === "in_progress" ? "[-]" : "[ ]";
+              const pPrefix =
+                t.priority && t.priority !== "none"
+                  ? `[${getPriorityMeta(t.priority).shortLabel}] `
+                  : "";
+              const mainLine = `${marker} ${pPrefix}${t.title}${t.dueDate ? ` (${t.dueDate})` : ""}`;
+              const trimmedRemark = (t.remark ?? "").trim();
+              if (!trimmedRemark) return [mainLine];
+              const remarkLines = trimmedRemark.split(/\r?\n/);
+              return [
+                mainLine,
+                `    备注: ${remarkLines[0]}`,
+                ...remarkLines.slice(1).map((line) => `    ${line}`),
+              ];
+            }),
           ]
             .filter(Boolean)
             .join("\n");
@@ -594,7 +650,12 @@ export function StickyNoteApp() {
     }
   };
 
-  const completedCount = tasks.filter((t) => t.completedAt !== null).length;
+  const completedCount = tasks.filter(
+    (t) => resolveTaskStatus(t.status, t.completedAt) === "completed",
+  ).length;
+  const inProgressCount = tasks.filter(
+    (t) => resolveTaskStatus(t.status, t.completedAt) === "in_progress",
+  ).length;
   const totalCount = tasks.length;
   const allCompleted = kind === "checklist" && totalCount > 0 && completedCount === totalCount;
   const displayTitle = deriveDisplayTitle(kind, name, body, tasks);
@@ -604,7 +665,9 @@ export function StickyNoteApp() {
         ? "空清单"
         : allCompleted
           ? "✓ 全部完成"
-          : `${completedCount}/${totalCount}`
+          : inProgressCount > 0
+            ? `${inProgressCount} 进行中 · ${completedCount}/${totalCount}`
+            : `${completedCount}/${totalCount}`
       : "";
 
   const headerTitle =
@@ -905,15 +968,17 @@ export function StickyNoteApp() {
                 name={name}
                 tasks={tasks}
                 isDraft={!persisted}
-                defaultDueDate={defaultDueDate}
                 highlightTaskId={highlightTaskId}
                 onNameChange={(val) => {
                   setName(val);
                   saveQueue.schedule({ name: val });
                 }}
                 onNameBlur={() => void saveQueue.flushNow()}
-                onAddTasks={handleAddTasks}
+                onOpenAddTask={() => void handleOpenAddTask()}
+                onOpenEditTask={(task) => void handleOpenEditTask(task)}
                 onUpdateTaskTitle={handleUpdateTaskTitle}
+                onUpdateTaskPriority={handleUpdateTaskPriority}
+                onUpdateTaskStatus={handleUpdateTaskStatus}
                 onToggleTask={handleToggleTask}
                 onUpdateSchedule={handleUpdateSchedule}
                 onReorderIncomplete={handleReorderIncomplete}
