@@ -313,8 +313,9 @@ describe("ChecklistEditor", () => {
       expect(onUpdateTaskPriority).toHaveBeenCalledWith(todoTask, "high");
     });
 
-    // 1-click start on todo task
-    fireEvent.click(screen.getByLabelText("设为进行中：待开始任务"));
+    // Start todo task via More menu
+    fireEvent.click(screen.getByLabelText("更多任务操作：待开始任务"));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "进行中" }));
     await waitFor(() => {
       expect(onUpdateTaskStatus).toHaveBeenCalledWith(todoTask, "in_progress");
     });
@@ -325,5 +326,49 @@ describe("ChecklistEditor", () => {
     await waitFor(() => {
       expect(onUpdateTaskStatus).toHaveBeenCalledWith(inProgressTask, "completed");
     });
+  });
+
+  it("sorts incomplete tasks as in-progress first, then high, medium, low, none priority, preserving position within each tier", () => {
+    const tNone = makeTask({ id: "t-none", title: "无优先级", status: "todo", priority: "none", position: 100 });
+    const tLow = makeTask({ id: "t-low", title: "低优先级", status: "todo", priority: "low", position: 200 });
+    const tMed = makeTask({ id: "t-med", title: "中优先级", status: "todo", priority: "medium", position: 300 });
+    const tHigh = makeTask({ id: "t-high", title: "高优先级", status: "todo", priority: "high", position: 400 });
+    const tIpNone = makeTask({ id: "t-ip-none", title: "进行中无优", status: "in_progress", priority: "none", position: 500 });
+    const tIpHigh = makeTask({ id: "t-ip-high", title: "进行中高优", status: "in_progress", priority: "high", position: 600 });
+
+    render(
+      <ChecklistEditor
+        name="排序测试"
+        tasks={[tNone, tLow, tMed, tHigh, tIpNone, tIpHigh]}
+        isDraft={false}
+        highlightTaskId={null}
+        onNameChange={vi.fn()}
+        onNameBlur={vi.fn()}
+        onOpenAddTask={vi.fn()}
+        onOpenEditTask={vi.fn()}
+        onUpdateTaskTitle={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskPriority={vi.fn().mockResolvedValue(undefined)}
+        onUpdateTaskStatus={vi.fn().mockResolvedValue(undefined)}
+        onToggleTask={vi.fn().mockResolvedValue(undefined)}
+        onUpdateSchedule={vi.fn().mockResolvedValue(undefined)}
+        onReorderIncomplete={vi.fn().mockResolvedValue(undefined)}
+        onDeleteTask={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const orderedTitles = [
+      "进行中高优",
+      "进行中无优",
+      "高优先级",
+      "中优先级",
+      "低优先级",
+      "无优先级",
+    ];
+    const inputs = orderedTitles.map((title) => screen.getByLabelText(`编辑任务：${title}`));
+    for (let i = 0; i < inputs.length - 1; i++) {
+      expect(
+        inputs[i]!.compareDocumentPosition(inputs[i + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
   });
 });

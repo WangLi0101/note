@@ -431,15 +431,15 @@ export function NotesGridView({
                 }`}
               >
                 <div>
-                  {/* Top Pill Row */}
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                  {/* Top Meta Row */}
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums ${
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
                         isTrash
                           ? "bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
                           : allDone
-                            ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                            : "bg-[var(--note-pill-bg)] text-[var(--note-text-secondary)]"
+                            ? "bg-[var(--success-bg)]/75 text-[var(--success-text)]"
+                            : "bg-[var(--note-surface)] text-[var(--note-text-secondary)]"
                       }`}
                     >
                       {isTrash ? (
@@ -460,20 +460,24 @@ export function NotesGridView({
                         ? note.progress.total === 0
                           ? "空清单"
                           : allDone
-                            ? "清单 · 全部完成"
-                            : note.progress.inProgress > 0
-                              ? `清单 · ${note.progress.inProgress} 进行中 · ${note.progress.completed}/${note.progress.total}`
-                              : `清单 · ${note.progress.completed}/${note.progress.total}`
+                            ? `清单 · 全部完成`
+                            : `清单 ${note.progress.completed}/${note.progress.total}`
                         : "文本便签"}
                     </span>
 
                     {!isTrash && (
                       <div className="flex items-center gap-1.5">
+                        {note.kind === "checklist" && !allDone && note.progress.inProgress > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E] tabular-nums dark:text-[#5EEAD4]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488] dark:bg-[#2DD4BF]" />
+                            {note.progress.inProgress} 进行中
+                          </span>
+                        )}
                         {note.isOpen && (
                           <span
                             title="已在桌面打开"
                             aria-label="已在桌面打开"
-                            className="h-2.5 w-2.5 rounded-full bg-[var(--success-text)] ring-2 ring-[var(--note-pill-bg)]"
+                            className="h-2 w-2 rounded-full bg-[var(--success-text)] ring-2 ring-[var(--note-pill-bg)]"
                           />
                         )}
                         {note.pinned && (
@@ -501,116 +505,133 @@ export function NotesGridView({
                         <ul className="space-y-1.5">
                           {note.previewTasks.map((t) => {
                             const pMeta = getPriorityMeta(t.priority);
-                            const hasPriority = t.priority && t.priority !== "none";
+                            const hasPriority = Boolean(t.priority && t.priority !== "none");
                             const hasRemark = (t.remark ?? "").trim().length > 0;
                             const isInProgress =
                               !t.completed && resolveTaskStatus(t.status, null) === "in_progress";
+                            const hasMeta =
+                              isInProgress ||
+                              (hasPriority && !t.completed) ||
+                              Boolean(t.dueDate) ||
+                              hasRemark;
                             return (
                               <li
                                 key={t.id}
-                                className="flex items-start gap-2 text-[13.5px] leading-[20px]"
+                                className={`rounded-[9px] px-2 py-1.5 text-[13px] leading-[19px] ${
+                                  isTrash
+                                    ? "bg-[var(--bg-input)]/70"
+                                    : "bg-[var(--note-surface)]"
+                                }`}
                               >
-                                <button
-                                  type="button"
-                                  disabled={isTrash}
-                                  aria-label={t.completed ? `取消完成：${t.title}` : `完成：${t.title}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (!isTrash) {
-                                      void onTogglePreviewTask(t);
-                                    }
-                                  }}
-                                  className={`mt-[2px] flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition ${
-                                    t.completed
-                                      ? isTrash
-                                        ? "border-[var(--text-muted)]/60 bg-[var(--text-muted)]/60 text-white"
-                                        : "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
-                                      : isTrash
-                                        ? "border-[var(--border-strong)] bg-[var(--bg-input)]/70"
-                                        : isInProgress
-                                          ? "border-[#0D9488] bg-[#F0FDFA]/90 dark:border-[#2DD4BF] dark:bg-[#2DD4BF]/16"
-                                          : hasPriority
-                                            ? pMeta.checkboxClass
-                                            : "border-black/25 bg-white/80 hover:border-[var(--accent-primary)] dark:border-white/30 dark:bg-black/25"
-                                  }`}
-                                >
-                                  {t.completed ? (
-                                    <Check className="h-2.5 w-2.5" strokeWidth={3} />
-                                  ) : isInProgress ? (
-                                    <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488] dark:bg-[#2DD4BF]" />
-                                  ) : null}
-                                </button>
-                                <span
-                                  className={`min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere] ${
-                                    t.completed
-                                      ? isTrash
-                                        ? "text-[var(--text-muted)] line-through"
-                                        : "text-[var(--note-text-muted)] line-through"
-                                      : isTrash
-                                        ? "text-[var(--text-secondary)]"
-                                        : "text-[var(--note-text-secondary)]"
-                                  }`}
-                                >
-                                  {t.title}
-                                </span>
-                                {isInProgress && (
-                                  <span
-                                    title="进行中"
-                                    className={`mt-[1px] inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      isTrash
-                                        ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
-                                        : getStatusMeta("in_progress").pillClass
-                                    }`}
-                                  >
-                                    <PlayCircle className="h-2.5 w-2.5" />
-                                    <span>进行中</span>
-                                  </span>
-                                )}
-                                {hasRemark && (
-                                  <span
-                                    title={`备注：${t.remark}`}
-                                    aria-label={`备注：${t.remark}`}
-                                    className={`mt-[3px] shrink-0 ${
-                                      isTrash
-                                        ? "text-[var(--text-muted)]"
-                                        : "text-[var(--note-text-muted)]"
-                                    }`}
-                                  >
-                                    <FileText className="h-3 w-3" />
-                                  </span>
-                                )}
-                                {hasPriority && !t.completed && (
-                                  <span
-                                    title={pMeta.label}
-                                    className={`mt-[1px] inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      isTrash
-                                        ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
-                                        : pMeta.pillClass
-                                    }`}
-                                  >
-                                    <Flag className="h-2.5 w-2.5 fill-current" />
-                                    <span>{pMeta.shortLabel}</span>
-                                  </span>
-                                )}
-                                {t.dueDate && (
-                                  <span
-                                    className={`mt-[1px] shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
-                                      !isTrash && !t.completed && t.dueDate < today
-                                        ? "bg-[var(--danger-bg)] text-[var(--danger-text)]"
+                                <div className="flex items-start gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isTrash}
+                                    aria-label={t.completed ? `取消完成：${t.title}` : `完成：${t.title}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (!isTrash) {
+                                        void onTogglePreviewTask(t);
+                                      }
+                                    }}
+                                    className={`mt-[2px] flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition ${
+                                      t.completed
+                                        ? isTrash
+                                          ? "border-[var(--text-muted)]/60 bg-[var(--text-muted)]/60 text-white"
+                                          : "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
                                         : isTrash
-                                          ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
-                                          : "bg-[var(--note-pill-bg)] text-[var(--note-text-muted)]"
+                                          ? "border-[var(--border-strong)] bg-[var(--bg-input)]/70"
+                                          : isInProgress
+                                            ? "border-[#0D9488] bg-[#F0FDFA]/90 dark:border-[#2DD4BF] dark:bg-[#2DD4BF]/16"
+                                            : hasPriority
+                                              ? pMeta.checkboxClass
+                                              : "border-black/25 bg-white/55 hover:border-[var(--note-tone-accent)] dark:border-white/30 dark:bg-black/25"
                                     }`}
                                   >
-                                    {formatDueDateLabel(t.dueDate, today)}
+                                    {t.completed ? (
+                                      <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                                    ) : isInProgress ? (
+                                      <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488] dark:bg-[#2DD4BF]" />
+                                    ) : null}
+                                  </button>
+                                  <span
+                                    className={`min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere] ${
+                                      t.completed
+                                        ? isTrash
+                                          ? "text-[var(--text-muted)] line-through"
+                                          : "text-[var(--note-text-muted)] line-through"
+                                        : isTrash
+                                          ? "text-[var(--text-primary)]"
+                                          : "text-[var(--note-text)]"
+                                    }`}
+                                  >
+                                    {t.title}
                                   </span>
+                                </div>
+
+                                {hasMeta && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-[23px]">
+                                    {isInProgress && (
+                                      <span
+                                        title="进行中"
+                                        className={`inline-flex h-[18px] items-center gap-0.5 rounded-full px-1.5 text-[10px] font-semibold leading-none ${
+                                          isTrash
+                                            ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
+                                            : getStatusMeta("in_progress").pillClass
+                                        }`}
+                                      >
+                                        <PlayCircle className="h-2.5 w-2.5 shrink-0" />
+                                        <span>进行中</span>
+                                      </span>
+                                    )}
+                                    {hasPriority && !t.completed && (
+                                      <span
+                                        title={pMeta.label}
+                                        className={`inline-flex h-[18px] items-center gap-0.5 rounded-full px-1.5 text-[10px] font-semibold leading-none ${
+                                          isTrash
+                                            ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
+                                            : pMeta.pillClass
+                                        }`}
+                                      >
+                                        <Flag className="h-2.5 w-2.5 shrink-0 fill-current" />
+                                        <span>{pMeta.shortLabel}</span>
+                                      </span>
+                                    )}
+                                    {t.dueDate && (
+                                      <span
+                                        className={`inline-flex h-[18px] items-center rounded-full px-1.5 text-[10px] font-medium leading-none tabular-nums ${
+                                          !isTrash && !t.completed && t.dueDate < today
+                                            ? "bg-[var(--danger-bg)] text-[var(--danger-text)]"
+                                            : isTrash
+                                              ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
+                                              : "bg-[var(--note-pill-bg)] text-[var(--note-text-secondary)]"
+                                        }`}
+                                      >
+                                        {formatDueDateLabel(t.dueDate, today)}
+                                      </span>
+                                    )}
+                                    {hasRemark && (
+                                      <span
+                                        title={`备注：${t.remark}`}
+                                        aria-label={`备注：${t.remark}`}
+                                        className={`inline-flex h-[18px] items-center gap-0.5 rounded-full px-1.5 text-[10px] font-medium leading-none ${
+                                          isTrash
+                                            ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
+                                            : "bg-[var(--note-pill-bg)] text-[var(--note-text-muted)]"
+                                        }`}
+                                      >
+                                        <FileText className="h-2.5 w-2.5 shrink-0" />
+                                        <span>备注</span>
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </li>
                             );
                           })}
                           {remainingMore > 0 && (
                             <li
-                              className={`pl-6 text-[11.5px] font-medium ${
+                              className={`px-1 text-[11.5px] font-medium ${
                                 isTrash ? "text-[var(--text-muted)]" : "text-[var(--note-text-muted)]"
                               }`}
                             >
@@ -706,10 +727,10 @@ export function NotesGridView({
                         onClick={() =>
                           setMenuNoteId(menuNoteId === note.id ? null : note.id)
                         }
-                        className={`flex h-7 w-7 items-center justify-center rounded-[8px] bg-[var(--note-pill-bg)] text-[var(--note-text)] transition hover:brightness-95 dark:hover:bg-white/15 dark:hover:brightness-100 ${
+                        className={`flex h-7 w-7 items-center justify-center rounded-[8px] transition ${
                           menuNoteId === note.id
-                            ? "opacity-100"
-                            : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                            ? "bg-[var(--note-pill-bg)] text-[var(--note-text)]"
+                            : "bg-[var(--note-surface)] text-[var(--note-text-secondary)] hover:bg-[var(--note-pill-bg)] hover:text-[var(--note-text)]"
                         }`}
                       >
                         <MoreHorizontal className="h-4 w-4" />

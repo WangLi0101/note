@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
+  ArrowUpRight,
   Bell,
   BellRing,
   CalendarClock,
@@ -11,6 +12,7 @@ import {
   ClipboardList,
   FileText,
   Flag,
+  MoreHorizontal,
   Pencil,
   PlayCircle,
   Plus,
@@ -18,11 +20,12 @@ import {
 } from "lucide-react";
 import { DateAndReminderPopover } from "../../components/DateAndReminderPopover";
 import { EmptyStateIcon } from "../../components/EmptyStateIcon";
+import { FloatingPopover } from "../../components/FloatingPopover";
 import { PriorityPopover } from "../../components/PriorityPopover";
 import { StatusPopover } from "../../components/StatusPopover";
 import { formatDueDateLabel, formatReminderShort } from "../../lib/date";
 import { getPriorityMeta, TASK_PRIORITY_OPTIONS } from "../../lib/priority";
-import { getStatusMeta, resolveTaskStatus } from "../../lib/status";
+import { getStatusMeta, resolveTaskStatus, TASK_STATUS_OPTIONS } from "../../lib/status";
 import { NOTE_COLOR_MAP } from "../../lib/theme";
 import type {
   TaskFilter,
@@ -74,6 +77,7 @@ export function TodoView({
   const [openScheduleTaskId, setOpenScheduleTaskId] = useState<string | null>(null);
   const [openPriorityTaskId, setOpenPriorityTaskId] = useState<string | null>(null);
   const [openStatusTaskId, setOpenStatusTaskId] = useState<string | null>(null);
+  const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "all">("all");
   const [sortBy, setSortBy] = useState<"date" | "priority">("date");
 
@@ -253,113 +257,102 @@ export function TodoView({
           )}
         </div>
 
-        {/* Right Capsules */}
+        {/* Right Capsules + Permanent More Menu */}
         <div className="flex shrink-0 items-center gap-1.5 pt-[1px]">
-          {/* Edit Details Button (opens Task Editor popup window) */}
-          <button
-            type="button"
-            aria-label={`编辑待办：${task.title}`}
-            title="在独立窗口中编辑详情与备注"
-            onClick={() => onOpenEditTask(item)}
-            className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus:opacity-100"
-          >
-            <Pencil className="h-3 w-3 shrink-0" />
-            <span>编辑</span>
-          </button>
-
-          {/* Status Pill */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={`切换状态：${task.title}`}
-              title={`当前状态：${statusMeta.label}（点击切换）`}
-              onClick={() => {
-                setOpenScheduleTaskId(null);
-                setOpenPriorityTaskId(null);
-                setOpenStatusTaskId(openStatusTaskId === task.id ? null : task.id);
-              }}
-              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition ${
-                isInProgress
-                  ? statusMeta.pillClass
-                  : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {isInProgress ? (
-                <PlayCircle className="h-3 w-3 shrink-0" />
-              ) : isCompleted ? (
-                <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success-text)]" />
-              ) : (
-                <Circle className="h-3 w-3 shrink-0" />
+          {/* Status Pill (shown only when In Progress or Completed; switchable anytime via More menu) */}
+          {(isInProgress || isCompleted) && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={`切换状态：${task.title}`}
+                title={`当前状态：${statusMeta.label}（点击切换）`}
+                onClick={() => {
+                  setOpenMenuTaskId(null);
+                  setOpenScheduleTaskId(null);
+                  setOpenPriorityTaskId(null);
+                  setOpenStatusTaskId(openStatusTaskId === task.id ? null : task.id);
+                }}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition ${
+                  isInProgress
+                    ? statusMeta.pillClass
+                    : "border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {isInProgress ? (
+                  <PlayCircle className="h-3 w-3 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success-text)]" />
+                )}
+                <span>{statusMeta.label}</span>
+              </button>
+              {openStatusTaskId === task.id && (
+                <StatusPopover
+                  value={taskStatus}
+                  onSelect={async (nextStatus) => {
+                    await onUpdateStatus(item, nextStatus);
+                  }}
+                  onClose={() => setOpenStatusTaskId(null)}
+                />
               )}
-              <span>{statusMeta.label}</span>
-            </button>
-            {openStatusTaskId === task.id && (
-              <StatusPopover
-                value={taskStatus}
-                onSelect={async (nextStatus) => {
-                  await onUpdateStatus(item, nextStatus);
+            </div>
+          )}
+
+          {/* Priority Pill (shown when set; settable anytime via More menu) */}
+          {hasPriority && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label={`设置优先级：${task.title}`}
+                title={`${priorityMeta.label}（点击修改）`}
+                onClick={() => {
+                  setOpenMenuTaskId(null);
+                  setOpenScheduleTaskId(null);
+                  setOpenStatusTaskId(null);
+                  setOpenPriorityTaskId(openPriorityTaskId === task.id ? null : task.id);
                 }}
-                onClose={() => setOpenStatusTaskId(null)}
-              />
-            )}
-          </div>
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition ${priorityMeta.pillClass}`}
+              >
+                <Flag className="h-3 w-3 shrink-0 fill-current" />
+                <span>{priorityMeta.shortLabel}</span>
+              </button>
+              {openPriorityTaskId === task.id && (
+                <PriorityPopover
+                  value={task.priority ?? "none"}
+                  onSelect={async (priority) => {
+                    await onUpdatePriority(item, priority);
+                  }}
+                  onClose={() => setOpenPriorityTaskId(null)}
+                />
+              )}
+            </div>
+          )}
 
-          {/* Priority Pill */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-label={`设置优先级：${task.title}`}
-              title={hasPriority ? `${priorityMeta.label}（点击修改）` : "设置优先级"}
-              onClick={() => {
-                setOpenScheduleTaskId(null);
-                setOpenStatusTaskId(null);
-                setOpenPriorityTaskId(openPriorityTaskId === task.id ? null : task.id);
-              }}
-              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition ${
-                hasPriority
-                  ? priorityMeta.pillClass
-                  : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <Flag
-                className={`h-3 w-3 shrink-0 ${hasPriority ? "fill-current" : ""}`}
-              />
-              <span>{hasPriority ? priorityMeta.shortLabel : "优先级"}</span>
-            </button>
-            {openPriorityTaskId === task.id && (
-              <PriorityPopover
-                value={task.priority ?? "none"}
-                onSelect={async (priority) => {
-                  await onUpdatePriority(item, priority);
-                }}
-                onClose={() => setOpenPriorityTaskId(null)}
-              />
-            )}
-          </div>
+          {/* Unified Date & Reminder Pill (shown when set; settable anytime via More menu) */}
+          {(() => {
+            const hasReminder = !isCompleted && task.remindAt !== null;
+            const isPendingReminder = hasReminder && task.notifiedAt === null;
+            const isNotifiedReminder = hasReminder && task.notifiedAt !== null;
+            const dueLabel = task.dueDate ? formatDueDateLabel(task.dueDate, today) : "";
+            const remindLabel = task.remindAt ? formatReminderShort(task.remindAt) : "";
 
-          {/* Unified Date & Reminder Pill */}
-          <div className="relative">
-            {(() => {
-              const hasReminder = !isCompleted && task.remindAt !== null;
-              const isPendingReminder = hasReminder && task.notifiedAt === null;
-              const isNotifiedReminder = hasReminder && task.notifiedAt !== null;
-              const dueLabel = task.dueDate ? formatDueDateLabel(task.dueDate, today) : "";
-              const remindLabel = task.remindAt ? formatReminderShort(task.remindAt) : "";
+            let pillText = "";
+            if (isPendingReminder) {
+              pillText = remindLabel;
+            } else if (dueLabel) {
+              pillText = isNotifiedReminder ? `${dueLabel} · 已提醒` : dueLabel;
+            } else if (isNotifiedReminder) {
+              pillText = "已提醒";
+            }
 
-              let pillText = "";
-              if (isPendingReminder) {
-                pillText = remindLabel;
-              } else if (dueLabel) {
-                pillText = isNotifiedReminder ? `${dueLabel} · 已提醒` : dueLabel;
-              } else if (isNotifiedReminder) {
-                pillText = "已提醒";
-              }
+            if (!pillText) return null;
 
-              return (
+            return (
+              <div className="relative">
                 <button
                   type="button"
                   aria-label={`设置日期与提醒：${task.title}`}
                   onClick={() => {
+                    setOpenMenuTaskId(null);
                     setOpenPriorityTaskId(null);
                     setOpenStatusTaskId(null);
                     setOpenScheduleTaskId(openScheduleTaskId === task.id ? null : task.id);
@@ -369,9 +362,7 @@ export function TodoView({
                       ? "bg-[#EA580C] font-semibold text-white shadow-xs hover:bg-[#C2410C] dark:bg-[#F59E0B] dark:text-[#18191F] dark:hover:bg-[#FBBF24]"
                       : item.isOverdue
                         ? "bg-[var(--danger-bg)] font-medium text-[var(--danger-text)]"
-                        : pillText
-                          ? "bg-[var(--bg-input)] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
-                          : "opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
+                        : "bg-[var(--bg-input)] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
                   {isPendingReminder ? (
@@ -381,23 +372,23 @@ export function TodoView({
                   ) : (
                     <CalendarClock className="h-3 w-3 shrink-0" />
                   )}
-                  <span>{pillText || "日期/提醒"}</span>
+                  <span>{pillText}</span>
                 </button>
-              );
-            })()}
 
-            {openScheduleTaskId === task.id && (
-              <DateAndReminderPopover
-                dueDate={task.dueDate}
-                remindAt={task.remindAt}
-                allowReminder={!isCompleted}
-                onSave={async (schedule) => {
-                  await onUpdateSchedule(item, schedule);
-                }}
-                onClose={() => setOpenScheduleTaskId(null)}
-              />
-            )}
-          </div>
+                {openScheduleTaskId === task.id && (
+                  <DateAndReminderPopover
+                    dueDate={task.dueDate}
+                    remindAt={task.remindAt}
+                    allowReminder={!isCompleted}
+                    onSave={async (schedule) => {
+                      await onUpdateSchedule(item, schedule);
+                    }}
+                    onClose={() => setOpenScheduleTaskId(null)}
+                  />
+                )}
+              </div>
+            );
+          })()}
 
           {/* Source Checklist Pill */}
           <button
@@ -412,6 +403,164 @@ export function TodoView({
             />
             <span className="truncate">{item.noteTitle}</span>
           </button>
+
+          {/* Permanent More Actions Dropdown */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-label={`更多任务操作：${task.title}`}
+              title="更多操作"
+              onClick={() => {
+                setOpenScheduleTaskId(null);
+                setOpenPriorityTaskId(null);
+                setOpenStatusTaskId(null);
+                setOpenMenuTaskId(openMenuTaskId === task.id ? null : task.id);
+              }}
+              className={`flex h-6 w-6 items-center justify-center rounded-[7px] transition ${
+                openMenuTaskId === task.id
+                  ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                  : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+
+            {openMenuTaskId === task.id && (
+              <FloatingPopover
+                role="menu"
+                ariaLabel={`更多任务操作：${task.title}`}
+                align="right"
+                width={204}
+                onClose={() => setOpenMenuTaskId(null)}
+              >
+                <div className="p-1 text-[var(--text-primary)]">
+                  {/* Quick 3-State Status Row */}
+                  <div className="px-1.5 pt-1 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+                    状态
+                  </div>
+                  <div className="mb-1.5 grid grid-cols-3 gap-1 px-1">
+                    {TASK_STATUS_OPTIONS.map((opt) => {
+                      const active = taskStatus === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          onClick={() => {
+                            setOpenMenuTaskId(null);
+                            void onUpdateStatus(item, opt.key);
+                          }}
+                          className={`flex items-center justify-center gap-1 rounded-[7px] py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "bg-[var(--accent-soft)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                              : "hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          {opt.key === "in_progress" ? (
+                            <PlayCircle className={`h-3 w-3 ${opt.colorClass}`} />
+                          ) : opt.key === "completed" ? (
+                            <CheckCircle2 className={`h-3 w-3 ${opt.colorClass}`} />
+                          ) : (
+                            <Circle className={`h-3 w-3 ${opt.colorClass}`} />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick 4-level Priority Row */}
+                  <div className="px-1.5 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+                    优先级
+                  </div>
+                  <div className="mb-1.5 grid grid-cols-4 gap-1 px-1">
+                    {TASK_PRIORITY_OPTIONS.map((opt) => {
+                      const active = (task.priority ?? "none") === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          title={opt.label}
+                          onClick={() => {
+                            setOpenMenuTaskId(null);
+                            void onUpdatePriority(item, opt.key);
+                          }}
+                          className={`flex flex-col items-center justify-center gap-0.5 rounded-[7px] py-1 text-[11px] font-medium transition ${
+                            active
+                              ? "bg-[var(--accent-soft)] text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                              : "hover:bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
+                          }`}
+                        >
+                          <Flag
+                            className={`h-3 w-3 ${opt.colorClass} ${
+                              opt.key !== "none" ? "fill-current" : ""
+                            }`}
+                          />
+                          <span>{opt.shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenuTaskId(null);
+                      onOpenEditTask(item);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    编辑详情
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenuTaskId(null);
+                      setOpenScheduleTaskId(task.id);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    日期与提醒
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenMenuTaskId(null);
+                      onLocateTask(task.noteId, task.id);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[12.5px] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    定位到所属清单
+                  </button>
+                </div>
+              </FloatingPopover>
+            )}
+
+            {!task.dueDate &&
+              (isCompleted || task.remindAt === null) &&
+              openScheduleTaskId === task.id && (
+                <DateAndReminderPopover
+                  dueDate={task.dueDate}
+                  remindAt={task.remindAt}
+                  allowReminder={!isCompleted}
+                  onSave={async (schedule) => {
+                    await onUpdateSchedule(item, schedule);
+                  }}
+                  onClose={() => setOpenScheduleTaskId(null)}
+                />
+              )}
+          </div>
         </div>
       </div>
     );

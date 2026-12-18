@@ -112,8 +112,9 @@ describe("TodoView remark, priority, status & popup triggers", () => {
     expect(screen.getByText("紧急修复")).toBeInTheDocument();
     expect(screen.queryByText("整理文档")).not.toBeInTheDocument();
 
-    // Click Edit button on row
-    fireEvent.click(screen.getByLabelText("编辑待办：紧急修复"));
+    // Open More menu -> 编辑详情 on row
+    fireEvent.click(screen.getByLabelText("更多任务操作：紧急修复"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "编辑详情" }));
     expect(onOpenEditTask).toHaveBeenCalledWith(highItem);
 
     // Change priority in TodoView

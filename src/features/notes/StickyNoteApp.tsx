@@ -777,7 +777,7 @@ export function StickyNoteApp() {
           {collapsed || bodyScrolled ? (
             headerTitle
           ) : (
-            <span className="pointer-events-none inline-flex items-center gap-1 rounded-full bg-[var(--note-surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--note-text-secondary)]">
+            <span className="pointer-events-none inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--note-text-muted)]">
               {kind === "checklist" ? (
                 <ListTodo className="h-3 w-3 text-[var(--note-tone-accent)]" />
               ) : (
@@ -1046,18 +1046,18 @@ export function StickyNoteApp() {
               </span>
               {progressText && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold tabular-nums ${
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums ${
                     allCompleted
-                      ? "border-[var(--accent-primary)]/25 bg-[var(--accent-soft)] text-[var(--accent-primary)]"
+                      ? "border-[var(--success-text)]/20 bg-[var(--success-bg)]/70 text-[var(--success-text)]"
                       : totalCount > 0
-                        ? "border-[var(--accent-primary)]/20 bg-[var(--accent-soft)] text-[var(--accent-primary)]"
-                        : "border-[var(--note-card-border)] bg-[var(--note-card-bg)] text-[var(--note-text-muted)]"
+                        ? "border-[var(--note-divider)] bg-[var(--note-surface)] text-[var(--note-text-secondary)]"
+                        : "border-[var(--note-divider)] bg-[var(--note-surface)] text-[var(--note-text-muted)]"
                   }`}
                 >
                   {allCompleted ? (
                     <CheckCheck className="h-3 w-3" />
                   ) : (
-                    <ListTodo className="h-3 w-3" />
+                    <ListTodo className="h-3 w-3 text-[var(--note-tone-accent)]" />
                   )}
                   <span>{allCompleted ? "全部完成" : progressText}</span>
                 </span>

@@ -84,7 +84,7 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
           type="button"
           aria-label="关闭提醒"
           onClick={() => void handleDismiss()}
-          className="rounded-[8px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="rounded-[8px] p-1 text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -123,23 +123,23 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
                   {item.taskTitle}
                 </div>
                 {remarkText && (
-                  <div className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2.5 py-2 text-[13px] leading-[19px] text-[var(--text-secondary)]">
-                    <FileText className="mt-[2.5px] h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                  <div className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-[13px] leading-[19px] text-[var(--text-secondary)]">
+                    <FileText className="mt-[2.5px] h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
                     <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                       {remarkText}
                     </span>
                   </div>
                 )}
                 <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px]">
-                  <span className="inline-flex min-w-0 max-w-[210px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
+                  <span className="inline-flex min-w-0 max-w-[210px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                       style={{ backgroundColor: dot }}
                     />
                     <span className="truncate">{item.noteTitle}</span>
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)] tabular-nums">
-                    <Clock className="h-3 w-3 shrink-0 opacity-80" />
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--text-secondary)] tabular-nums">
+                    <Clock className="h-3 w-3 shrink-0" />
                     {formatReminderShort(item.remindAt)}
                   </span>
                 </div>
@@ -157,23 +157,23 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
                   {item.taskTitle}
                 </div>
                 {remarkText && (
-                  <div className="mt-1.5 flex items-start gap-1.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-2 py-1.5 text-[12px] leading-[17.5px] text-[var(--text-secondary)]">
-                    <FileText className="mt-[2px] h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                  <div className="mt-1.5 flex items-start gap-1.5 rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[12px] leading-[17.5px] text-[var(--text-secondary)]">
+                    <FileText className="mt-[2px] h-3 w-3 shrink-0 text-[var(--text-secondary)]" />
                     <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                       {remarkText}
                     </span>
                   </div>
                 )}
                 <div className="mt-1.5 flex items-center gap-2 text-[11.5px]">
-                  <span className="inline-flex min-w-0 max-w-[140px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
+                  <span className="inline-flex min-w-0 max-w-[140px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]">
                     <span
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                       style={{ backgroundColor: dot }}
                     />
                     <span className="truncate">{item.noteTitle}</span>
                   </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)] tabular-nums">
-                    <Clock className="h-3 w-3 shrink-0 opacity-80" />
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--text-secondary)] tabular-nums">
+                    <Clock className="h-3 w-3 shrink-0" />
                     {formatReminderShort(item.remindAt)}
                   </span>
                 </div>
@@ -192,7 +192,7 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
                   type="button"
                   aria-label="忽略此条提醒"
                   onClick={() => void handleDismiss(item.taskId)}
-                  className="rounded-[8px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  className="rounded-[8px] p-1 text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -206,12 +206,12 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-3.5 py-2.5">
         {singleAlert ? (
           <>
-            <span className="text-[11px] text-[var(--text-muted)]">点击定位到对应清单</span>
+            <span className="text-[11.5px] text-[var(--text-secondary)]">点击定位到对应清单</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleDismiss()}
-                className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-surface-hover)]"
               >
                 我知道了
               </button>
@@ -227,7 +227,7 @@ export function ReminderWindowApp({ initialAlerts }: ReminderWindowAppProps = {}
           </>
         ) : (
           <>
-            <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+            <span className="text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
               共 {alerts.length} 条提醒
             </span>
             <button
