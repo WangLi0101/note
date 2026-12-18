@@ -83,39 +83,30 @@ struct MonitorWorkArea {
     height: f64,
 }
 
+fn monitor_to_work_area(m: &tauri::Monitor, fallback_key: &str) -> MonitorWorkArea {
+    let scale = m.scale_factor();
+    let pos = m.position();
+    let size = m.size();
+    MonitorWorkArea {
+        key: m.name().cloned().unwrap_or_else(|| fallback_key.into()),
+        x: pos.x as f64 / scale,
+        y: pos.y as f64 / scale,
+        width: size.width as f64 / scale,
+        height: size.height as f64 / scale,
+    }
+}
+
 fn get_monitors_logical(app: &AppHandle) -> (Vec<MonitorWorkArea>, Option<MonitorWorkArea>) {
     let mut list = Vec::new();
     let mut primary = None;
 
     if let Ok(Some(pm)) = app.primary_monitor() {
-        let scale = pm.scale_factor();
-        let pos = pm.position();
-        let size = pm.size();
-        let area = MonitorWorkArea {
-            key: pm.name().cloned().unwrap_or_else(|| "primary".into()),
-            x: pos.x as f64 / scale,
-            y: pos.y as f64 / scale,
-            width: size.width as f64 / scale,
-            height: size.height as f64 / scale,
-        };
-        primary = Some(area);
+        primary = Some(monitor_to_work_area(&pm, "primary"));
     }
 
     if let Ok(monitors) = app.available_monitors() {
         for (idx, m) in monitors.into_iter().enumerate() {
-            let scale = m.scale_factor();
-            let pos = m.position();
-            let size = m.size();
-            list.push(MonitorWorkArea {
-                key: m
-                    .name()
-                    .cloned()
-                    .unwrap_or_else(|| format!("monitor-{idx}")),
-                x: pos.x as f64 / scale,
-                y: pos.y as f64 / scale,
-                width: size.width as f64 / scale,
-                height: size.height as f64 / scale,
-            });
+            list.push(monitor_to_work_area(&m, &format!("monitor-{idx}")));
         }
     }
 
@@ -124,6 +115,48 @@ fn get_monitors_logical(app: &AppHandle) -> (Vec<MonitorWorkArea>, Option<Monito
     }
 
     (list, primary)
+}
+
+/// Resolve the currently active monitor in logical coordinates:
+/// 1. Monitor under the mouse cursor (handles macOS logical CGDisplayBounds vs Windows physical pixels)
+/// 2. Monitor hosting any currently focused app window
+/// 3. Primary monitor (or first available monitor / safe default)
+fn get_active_monitor_logical(app: &AppHandle) -> MonitorWorkArea {
+    if let Ok(cursor) = app.cursor_position() {
+        #[cfg(target_os = "macos")]
+        let (pt_x, pt_y) = {
+            let primary_scale = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|m| m.scale_factor())
+                .unwrap_or(1.0);
+            (cursor.x / primary_scale, cursor.y / primary_scale)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (pt_x, pt_y) = (cursor.x, cursor.y);
+
+        if let Ok(Some(m)) = app.monitor_from_point(pt_x, pt_y) {
+            return monitor_to_work_area(&m, "active");
+        }
+    }
+
+    for win in app.webview_windows().values() {
+        if win.is_focused().unwrap_or(false) {
+            if let Ok(Some(m)) = win.current_monitor() {
+                return monitor_to_work_area(&m, "focused");
+            }
+        }
+    }
+
+    let (_, primary) = get_monitors_logical(app);
+    primary.unwrap_or(MonitorWorkArea {
+        key: "primary".into(),
+        x: 0.0,
+        y: 0.0,
+        width: 1440.0,
+        height: 900.0,
+    })
 }
 
 /// Clamps (x, y, width, height) so at least the top bar is fully visible inside an active monitor.
@@ -645,6 +678,44 @@ pub fn show_undo_toast(app: &AppHandle, payload: UndoToastPayload) {
     }
 }
 
+/// Play a non-blocking native OS notification sound when a reminder fires.
+/// Bypasses WebView autoplay restrictions so reminders remain audible in both dev and packaged builds.
+pub fn play_native_reminder_sound() {
+    #[cfg(target_os = "macos")]
+    {
+        std::thread::spawn(|| {
+            const CANDIDATES: [&str; 3] = [
+                "/System/Library/Sounds/Glass.aiff",
+                "/System/Library/Sounds/Ping.aiff",
+                "/System/Library/Sounds/Tink.aiff",
+            ];
+            for path in CANDIDATES {
+                if std::path::Path::new(path).exists() {
+                    if let Ok(mut child) = std::process::Command::new("/usr/bin/afplay")
+                        .arg(path)
+                        .spawn()
+                    {
+                        let _ = child.wait();
+                    }
+                    break;
+                }
+            }
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBeep(u_type: u32) -> i32;
+        }
+        const MB_ICONASTERISK: u32 = 0x00000040;
+        std::thread::spawn(|| unsafe {
+            MessageBeep(MB_ICONASTERISK);
+        });
+    }
+}
+
 /// Deliver reminder alerts via OS notification (best-effort) AND our clickable in-app floating reminder window.
 /// Always showing the in-app floating card guarantees visibility in both dev & packaged builds,
 /// bypasses macOS silent suppression of unsigned dev notifications, and provides 1-click task location.
@@ -674,6 +745,7 @@ pub fn deliver_reminders(app: &AppHandle, items: Vec<ReminderAlertItem>, force_i
         }
     }
 
+    play_native_reminder_sound();
     show_reminder_window(app, prepared_items);
     true
 }
@@ -693,26 +765,29 @@ pub fn show_reminder_window(app: &AppHandle, new_items: Vec<ReminderAlertItem>) 
 
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        let has_fallback = all_items.iter().any(|a| a.fallback_reason.is_some());
+        let w = 380.0;
+        let h = if all_items.len() > 1 {
+            280.0
+        } else if has_fallback {
+            224.0
+        } else {
+            196.0
+        };
+
+        let area = get_active_monitor_logical(&app_handle);
+        let x = area.x + area.width - w - 20.0;
+        let y = area.y + 44.0;
+
         if let Some(win) = app_handle.get_webview_window("reminder") {
+            let _ = win.set_size(Size::Logical(LogicalSize::new(w, h)));
+            let _ = win.set_position(Position::Logical(LogicalPosition::new(x, y)));
             let _ = win.set_always_on_top(true);
             let _ = win.unminimize();
             let _ = win.show();
             let _ = win.emit("reminder-alerts", &all_items);
             return;
         }
-
-        let (_, primary) = get_monitors_logical(&app_handle);
-        let area = primary.unwrap_or(MonitorWorkArea {
-            key: "primary".into(),
-            x: 0.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        });
-        let w = 380.0;
-        let h = if all_items.len() > 1 { 260.0 } else { 196.0 };
-        let x = area.x + area.width - w - 20.0;
-        let y = area.y + 44.0;
 
         if let Ok(win) = WebviewWindowBuilder::new(
             &app_handle,

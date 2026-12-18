@@ -1,41 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { BellRing, ExternalLink, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BellRing, Clock, ExternalLink, X } from "lucide-react";
 import { useThemeSettings } from "../../hooks/useThemeSettings";
 import { formatReminderShort } from "../../lib/date";
 import { events, ipc, isTauriRuntime, parseIpcError } from "../../lib/ipc/client";
 import { NOTE_COLOR_MAP } from "../../lib/theme";
 import type { ReminderAlertItem } from "../../types/note";
 
-function playGentleChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = [880, 1174.66]; // A5 -> D6 soft chime
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + i * 0.12);
-      gain.gain.setValueAtTime(0.001, now + i * 0.12);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + i * 0.12 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.12 + 0.38);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + i * 0.12);
-      osc.stop(now + i * 0.12 + 0.4);
-    });
-  } catch {
-    // ignore audio errors
-  }
-}
-
 export function ReminderWindowApp() {
   useThemeSettings();
   const [alerts, setAlerts] = useState<ReminderAlertItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const chimedCountRef = useRef(0);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -43,18 +17,10 @@ export function ReminderWindowApp() {
 
     ipc.getPendingReminders().then((items) => {
       setAlerts(items);
-      if (items.length > 0 && chimedCountRef.current === 0) {
-        chimedCountRef.current = items.length;
-        playGentleChime();
-      }
     });
 
     events.onReminderAlerts((items) => {
       setAlerts(items);
-      if (items.length > 0) {
-        chimedCountRef.current = items.length;
-        playGentleChime();
-      }
     }).then((fn) => {
       unlisten = fn;
     });
@@ -62,6 +28,8 @@ export function ReminderWindowApp() {
     return () => unlisten?.();
   }, []);
 
+  const isSingle = alerts.length === 1;
+  const singleAlert = isSingle ? alerts[0] : undefined;
   const isMissedBatch = alerts.length > 1 || alerts.some((a) => a.isMissed);
   const headerTitle =
     alerts.length > 1 && isMissedBatch
@@ -93,24 +61,26 @@ export function ReminderWindowApp() {
   };
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden rounded-[14px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[var(--shadow-floating)] dark:border-white/15">
-      {/* Accent left strip + draggable header */}
+    <div className="flex h-full w-full flex-col overflow-hidden rounded-[16px] border border-[var(--border-strong)]/70 bg-[var(--bg-elevated)] text-[var(--text-primary)] dark:border-white/15">
+      {/* Draggable Header */}
       <div
         data-tauri-drag-region
-        className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 select-none"
+        className="flex h-[42px] shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-3.5 select-none"
       >
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-[7px] bg-[#EA580C] text-white">
-            <BellRing className="h-3.5 w-3.5 fill-current" />
+          <div className="flex h-6 w-6 items-center justify-center rounded-[8px] bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+            <BellRing className="h-3.5 w-3.5" />
           </div>
-          <span className="text-[13.5px] font-semibold">{headerTitle}</span>
+          <span className="text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            {headerTitle}
+          </span>
         </div>
 
         <button
           type="button"
           aria-label="关闭提醒"
           onClick={() => void handleDismiss()}
-          className="rounded-[7px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          className="rounded-[8px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -118,36 +88,71 @@ export function ReminderWindowApp() {
 
       {/* Fallback explanation if OS permission denied */}
       {alerts[0]?.fallbackReason && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--warning-bg)] px-4 py-1.5 text-[11.5px] text-[var(--warning-text)]">
+        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--warning-bg)] px-3.5 py-1.5 text-[11.5px] text-[var(--warning-text)]">
           {alerts[0].fallbackReason}
         </div>
       )}
 
       {errorMsg && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--danger-bg)] px-4 py-1.5 text-[11.5px] text-[var(--danger-text)]">
+        <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--danger-bg)] px-3.5 py-1.5 text-[11.5px] text-[var(--danger-text)]">
           {errorMsg}
         </div>
       )}
 
       {/* Alerts List */}
-      <div className="thin-scrollbar flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto px-4">
+      <div
+        className={`thin-scrollbar flex-1 overflow-y-auto px-3 py-2.5 ${
+          isSingle ? "flex flex-col justify-center" : "space-y-2"
+        }`}
+      >
         {alerts.map((item) => {
           const dot = NOTE_COLOR_MAP[item.noteColor]?.dot ?? "#F5C842";
-          return (
-            <div key={item.taskId} className="flex items-start justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1 border-l-2 border-[var(--accent-primary)] pl-2.5">
-                <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+
+          if (isSingle) {
+            return (
+              <div
+                key={item.taskId}
+                className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3.5 py-2.5"
+              >
+                <div className="line-clamp-2 text-[14.5px] font-semibold leading-[21px] text-[var(--text-primary)] break-words [overflow-wrap:anywhere]">
                   {item.taskTitle}
                 </div>
-                <div className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-secondary)]">
-                  <span className="flex items-center gap-1 truncate">
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="inline-flex min-w-0 max-w-[190px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
                     <span
-                      className="h-2 w-2 shrink-0 rounded-full"
+                      className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                       style={{ backgroundColor: dot }}
                     />
                     <span className="truncate">{item.noteTitle}</span>
                   </span>
-                  <span className="shrink-0 text-[var(--text-muted)] tabular-nums">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)] tabular-nums">
+                    <Clock className="h-3 w-3 shrink-0 opacity-80" />
+                    {formatReminderShort(item.remindAt)}
+                  </span>
+                </div>
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key={item.taskId}
+              className="flex items-center justify-between gap-2.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 px-3 py-2.5"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  {item.taskTitle}
+                </div>
+                <div className="mt-1.5 flex items-center gap-2 text-[11.5px]">
+                  <span className="inline-flex min-w-0 max-w-[130px] items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 font-medium text-[var(--text-secondary)]">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                      style={{ backgroundColor: dot }}
+                    />
+                    <span className="truncate">{item.noteTitle}</span>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[var(--text-muted)] tabular-nums">
+                    <Clock className="h-3 w-3 shrink-0 opacity-80" />
                     {formatReminderShort(item.remindAt)}
                   </span>
                 </div>
@@ -157,21 +162,19 @@ export function ReminderWindowApp() {
                 <button
                   type="button"
                   onClick={() => void handleLocate(item)}
-                  className="flex items-center gap-1 rounded-[8px] bg-[var(--accent-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-on-primary)] hover:bg-[var(--accent-hover)]"
+                  className="flex items-center gap-1 rounded-[8px] bg-[var(--accent-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--accent-on-primary)] transition hover:bg-[var(--accent-hover)]"
                 >
                   <ExternalLink className="h-3 w-3" />
-                  定位任务
+                  定位
                 </button>
-                {alerts.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label="忽略此条提醒"
-                    onClick={() => void handleDismiss(item.taskId)}
-                    className="rounded-[8px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-label="忽略此条提醒"
+                  onClick={() => void handleDismiss(item.taskId)}
+                  className="rounded-[8px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           );
@@ -179,14 +182,42 @@ export function ReminderWindowApp() {
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-end border-t border-[var(--border-subtle)] px-4 py-2">
-        <button
-          type="button"
-          onClick={() => void handleDismiss()}
-          className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-        >
-          我知道了
-        </button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-3.5 py-2.5">
+        {singleAlert ? (
+          <>
+            <span className="text-[11px] text-[var(--text-muted)]">点击定位到对应清单</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleDismiss()}
+                className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+              >
+                我知道了
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLocate(singleAlert)}
+                className="flex items-center gap-1.5 rounded-[8px] bg-[var(--accent-primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--accent-on-primary)] transition hover:bg-[var(--accent-hover)]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                定位任务
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+              共 {alerts.length} 条提醒
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleDismiss()}
+              className="rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-surface-hover)]"
+            >
+              全部忽略
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

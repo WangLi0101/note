@@ -4,13 +4,11 @@ import {
   CheckSquare,
   FileText,
   HardDrive,
-  Moon,
   Palette,
   Plus,
   RefreshCw,
   Search,
   StickyNote,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -19,7 +17,6 @@ import { UndoToastBanner } from "../../components/UndoToastBanner";
 import { useThemeSettings } from "../../hooks/useThemeSettings";
 import { formatShortcut, getLocalToday, isMacOS } from "../../lib/date";
 import { events, ipc, isTauriRuntime, parseIpcError } from "../../lib/ipc/client";
-import { resolveEffectiveTheme } from "../../lib/theme";
 import type {
   NoteColor,
   NoteListResult,
@@ -67,7 +64,6 @@ export function MainApp() {
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const mac = isMacOS();
-  const effectiveTheme = resolveEffectiveTheme(settings.themeMode);
 
   const fetchData = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -553,25 +549,6 @@ export function MainApp() {
                 />
               )}
             </div>
-
-            {/* Quick Light/Dark Toggle */}
-            <button
-              type="button"
-              aria-label={effectiveTheme === "dark" ? "切换至浅色模式" : "切换至深色模式"}
-              title={effectiveTheme === "dark" ? "切换至浅色模式" : "切换至深色模式"}
-              onClick={() =>
-                void updateSettings({
-                  themeMode: effectiveTheme === "dark" ? "light" : "dark",
-                })
-              }
-              className="flex h-9 w-9 items-center justify-center rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-            >
-              {effectiveTheme === "dark" ? (
-                <Sun className="h-4 w-4" />
-              ) : (
-                <Moon className="h-4 w-4" />
-              )}
-            </button>
           </div>
         </header>
 

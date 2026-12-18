@@ -226,7 +226,20 @@
   --note-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Accent Color Presets */
+/* Accent Color Presets (Default Rose fallback must precede specific data-accent selectors) */
+:root {
+  --accent-primary: #f43f5e;
+  --accent-hover: #e11d48;
+  --accent-soft: rgba(244, 63, 94, 0.1);
+  --accent-on-primary: #ffffff;
+}
+[data-theme="dark"] {
+  --accent-primary: #fb7185;
+  --accent-hover: #f43f5e;
+  --accent-soft: rgba(251, 113, 133, 0.16);
+  --accent-on-primary: #ffffff;
+}
+
 [data-accent="indigo"] {
   --accent-primary: #6366f1;
   --accent-hover: #4f46e5;
@@ -279,14 +292,12 @@
   --accent-on-primary: #18191f;
 }
 
-:root,
 [data-accent="rose"] {
   --accent-primary: #f43f5e;
   --accent-hover: #e11d48;
   --accent-soft: rgba(244, 63, 94, 0.1);
   --accent-on-primary: #ffffff;
 }
-[data-theme="dark"],
 [data-theme="dark"][data-accent="rose"] {
   --accent-primary: #fb7185;
   --accent-hover: #f43f5e;

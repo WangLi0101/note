@@ -311,14 +311,14 @@ export function NotesGridView({
                   key={note.id}
                   data-color={note.color}
                   onClick={() => handleCardClick(note)}
-                  className={`group relative flex cursor-pointer items-center gap-3 rounded-[14px] border px-4 py-3 transition hover:shadow-[var(--shadow-card-hover)] ${
+                  className={`group relative flex cursor-pointer items-center gap-3 rounded-[14px] border px-4 py-3 shadow-[var(--note-card-shadow)] transition hover:shadow-[var(--shadow-card-hover)] ${
                     isTrash
-                      ? "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                      ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
                       : "border-[var(--note-border)] bg-[var(--note-bg)]"
                   }`}
                 >
                   <span
-                    className="h-3 w-3 shrink-0 rounded-full border border-black/10 dark:border-white/20"
+                    className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
                     style={{ backgroundColor: dotColor }}
                   />
                   <div className="min-w-0 flex-1">
@@ -331,11 +331,11 @@ export function NotesGridView({
                         {note.displayTitle}
                       </span>
                       <span
-                        className={`shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
-                          allDone
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                          !isTrash && allDone
                             ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
                             : isTrash
-                              ? "bg-[var(--bg-input)] text-[var(--text-secondary)]"
+                              ? "bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
                               : "bg-[var(--note-pill-bg)] text-[var(--note-text-secondary)]"
                         }`}
                       >
@@ -422,34 +422,29 @@ export function NotesGridView({
                 key={note.id}
                 data-color={note.color}
                 onClick={() => handleCardClick(note)}
-                className={`group relative flex min-h-[188px] cursor-pointer flex-col justify-between rounded-[16px] border p-4 transition duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] ${
+                className={`group relative flex min-h-[156px] cursor-pointer flex-col justify-between overflow-hidden rounded-[16px] border p-4 shadow-[var(--note-card-shadow)] transition duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] ${
                   isTrash
-                    ? "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                    ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
                     : "border-[var(--note-border)] bg-[var(--note-bg)]"
                 }`}
               >
-                {/* Trash left color bar */}
-                {isTrash && (
-                  <span
-                    className="absolute bottom-3 left-0 top-3 w-1 rounded-r-full"
-                    style={{ backgroundColor: dotColor }}
-                  />
-                )}
-
                 <div>
                   {/* Top Pill Row */}
                   <div className="mb-2.5 flex items-center justify-between gap-2">
                     <span
-                      className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-0.5 text-[11.5px] font-medium tabular-nums ${
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums ${
                         isTrash
-                          ? "bg-[var(--bg-input)] text-[var(--text-secondary)]"
+                          ? "bg-[var(--bg-surface-hover)] text-[var(--text-secondary)]"
                           : allDone
                             ? "bg-[var(--accent-soft)] text-[var(--accent-primary)]"
                             : "bg-[var(--note-pill-bg)] text-[var(--note-text-secondary)]"
                       }`}
                     >
                       {isTrash ? (
-                        <Trash2 className="h-3 w-3 shrink-0" />
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/10 dark:ring-white/20"
+                          style={{ backgroundColor: dotColor }}
+                        />
                       ) : note.kind === "checklist" ? (
                         allDone ? (
                           <CheckCircle2 className="h-3 w-3 shrink-0" />
@@ -459,15 +454,13 @@ export function NotesGridView({
                       ) : (
                         <FileText className="h-3 w-3 shrink-0 text-[var(--note-tone-accent)]" />
                       )}
-                      {isTrash
-                        ? `已删除 · ${formatTimestamp(note.deletedAt ?? note.updatedAt)}`
-                        : note.kind === "checklist"
-                          ? note.progress.total === 0
-                            ? "空清单"
-                            : allDone
-                              ? "清单 · 全部完成"
-                              : `清单 · ${note.progress.completed}/${note.progress.total}`
-                          : "文本便签"}
+                      {note.kind === "checklist"
+                        ? note.progress.total === 0
+                          ? "空清单"
+                          : allDone
+                            ? "清单 · 全部完成"
+                            : `清单 · ${note.progress.completed}/${note.progress.total}`
+                        : "文本便签"}
                     </span>
 
                     {!isTrash && (
@@ -490,7 +483,7 @@ export function NotesGridView({
 
                   {/* Card Title */}
                   <h3
-                    className={`line-clamp-2 text-[16px] font-semibold leading-[23px] ${
+                    className={`line-clamp-2 text-[15.5px] font-semibold leading-[22px] tracking-[-0.01em] ${
                       isTrash ? "text-[var(--text-primary)]" : "text-[var(--note-text)]"
                     }`}
                   >
@@ -505,7 +498,7 @@ export function NotesGridView({
                           {note.previewTasks.map((t) => (
                             <li
                               key={t.id}
-                              className="flex items-start gap-2 text-[14px] leading-[21px]"
+                              className="flex items-start gap-2 text-[13.5px] leading-[20px]"
                             >
                               <button
                                 type="button"
@@ -517,11 +510,13 @@ export function NotesGridView({
                                     void onTogglePreviewTask(t);
                                   }
                                 }}
-                                className={`mt-0.5 flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition ${
+                                className={`mt-[2px] flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-full border-[1.5px] transition ${
                                   t.completed
-                                    ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
+                                    ? isTrash
+                                      ? "border-[var(--text-muted)]/60 bg-[var(--text-muted)]/60 text-white"
+                                      : "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-on-primary)]"
                                     : isTrash
-                                      ? "border-[var(--border-strong)]"
+                                      ? "border-[var(--border-strong)] bg-[var(--bg-input)]/70"
                                       : "border-black/25 bg-white/80 hover:border-[var(--accent-primary)] dark:border-white/30 dark:bg-black/25"
                                 }`}
                               >
@@ -542,11 +537,11 @@ export function NotesGridView({
                               </span>
                               {t.dueDate && (
                                 <span
-                                  className={`mt-0.5 shrink-0 rounded-[5px] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums ${
-                                    !t.completed && t.dueDate < today
+                                  className={`mt-[1px] shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                                    !isTrash && !t.completed && t.dueDate < today
                                       ? "bg-[var(--danger-bg)] text-[var(--danger-text)]"
                                       : isTrash
-                                        ? "bg-[var(--bg-input)] text-[var(--text-muted)]"
+                                        ? "bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
                                         : "bg-[var(--note-pill-bg)] text-[var(--note-text-muted)]"
                                   }`}
                                 >
@@ -568,7 +563,7 @@ export function NotesGridView({
                       ) : (
                         <p
                           className={`text-[12.5px] ${
-                            isTrash ? "text-[var(--text-muted)]" : "text-[var(--note-text-muted)]"
+                            isTrash ? "text-[var(--text-muted)]/85" : "text-[var(--note-text-muted)]"
                           }`}
                         >
                           空清单
@@ -576,7 +571,7 @@ export function NotesGridView({
                       )
                     ) : (
                       <p
-                        className={`line-clamp-3 whitespace-pre-wrap text-[14px] leading-[21px] ${
+                        className={`line-clamp-3 whitespace-pre-wrap text-[13.5px] leading-[20px] ${
                           isTrash
                             ? "text-[var(--text-secondary)]"
                             : "text-[var(--note-text-secondary)]"
@@ -589,20 +584,37 @@ export function NotesGridView({
                 </div>
 
                 {/* Footer */}
-                <div className="mt-4 flex items-center justify-between pt-2">
+                <div
+                  className={`mt-3.5 flex items-center justify-between gap-2 border-t pt-2.5 ${
+                    isTrash ? "border-[var(--border-subtle)]/80" : "border-[var(--note-divider)]"
+                  }`}
+                >
                   <span
-                    title="最后更新时间"
-                    className={`inline-flex items-center gap-1 text-[11.5px] tabular-nums ${
+                    title={isTrash ? "删除时间" : "最后更新时间"}
+                    className={`inline-flex items-center gap-1 truncate text-[11.5px] tabular-nums ${
                       isTrash ? "text-[var(--text-muted)]" : "text-[var(--note-text-muted)]"
                     }`}
                   >
-                    <Clock className="h-3 w-3 shrink-0" />
-                    更新于 {formatTimestamp(note.updatedAt)}
+                    {isTrash ? (
+                      <>
+                        <Trash2 className="h-3 w-3 shrink-0 opacity-75" />
+                        <span className="truncate">
+                          删除于 {formatTimestamp(note.deletedAt ?? note.updatedAt)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="h-3 w-3 shrink-0 opacity-75" />
+                        <span className="truncate">
+                          更新于 {formatTimestamp(note.updatedAt)}
+                        </span>
+                      </>
+                    )}
                   </span>
 
                   {isTrash ? (
                     <div
-                      className="flex items-center gap-1"
+                      className="flex shrink-0 items-center gap-1.5"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -610,7 +622,7 @@ export function NotesGridView({
                         aria-label="恢复便签"
                         title="恢复"
                         onClick={() => onRestoreNote(note)}
-                        className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
+                        className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)]/40 hover:bg-[var(--accent-soft)] hover:text-[var(--accent-primary)]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                       </button>
@@ -619,14 +631,14 @@ export function NotesGridView({
                         aria-label="永久删除便签"
                         title="永久删除"
                         onClick={() => setPurgeTarget(note)}
-                        className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
+                        className="flex h-7 w-7 items-center justify-center rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] transition hover:border-[var(--danger-text)]/35 hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ) : (
                     <div
-                      className="relative flex items-center gap-1"
+                      className="relative flex shrink-0 items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -636,7 +648,11 @@ export function NotesGridView({
                         onClick={() =>
                           setMenuNoteId(menuNoteId === note.id ? null : note.id)
                         }
-                        className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-[var(--note-pill-bg)] text-[var(--note-text)] opacity-0 transition group-hover:opacity-100 focus:opacity-100 hover:brightness-95 dark:hover:bg-white/15 dark:hover:brightness-100"
+                        className={`flex h-7 w-7 items-center justify-center rounded-[8px] bg-[var(--note-pill-bg)] text-[var(--note-text)] transition hover:brightness-95 dark:hover:bg-white/15 dark:hover:brightness-100 ${
+                          menuNoteId === note.id
+                            ? "opacity-100"
+                            : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                        }`}
                       >
                         <MoreHorizontal className="h-4 w-4" />
                       </button>
